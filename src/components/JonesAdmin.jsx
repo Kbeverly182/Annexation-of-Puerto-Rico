@@ -289,6 +289,17 @@ export default function JonesAdmin({ pool, state, games, standings, order, act, 
             <Btn small kind="red" onClick={() => act('adminVoidTrade', { tradeId: t.id }, 'Trade voided.')}>Void</Btn>
           </div>
         ))}
+        {C.activeBait(state).length > 0 && (
+          <details className="mt-3" style={{ fontSize: 13 }}>
+            <summary style={{ cursor: 'pointer', color: T.gold, fontWeight: 800 }}>Trade block listings ({C.activeBait(state).length})</summary>
+            {C.activeBait(state).map(b => (
+              <div key={b.id} className="flex items-center justify-between gap-2 mt-2">
+                <span>{teamName(b.teamId)}: {b.player.name} ({b.player.team}) → wants {b.want.join('/')}{b.note ? ` — “${b.note}”` : ''}</span>
+                <Btn small kind="red" onClick={() => act('adminRemoveBait', { baitId: b.id }, 'Listing removed.')}>Remove</Btn>
+              </div>
+            ))}
+          </details>
+        )}
       </Panel>
 
       <Panel title="6 · Score corrections" sub="If ESPN misses something (for example a 2-point conversion), add or subtract points for a player in a game.">

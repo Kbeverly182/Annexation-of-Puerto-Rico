@@ -1,6 +1,6 @@
 import { kv } from '@vercel/kv';
 import { fetchGameStats } from './sync-lineup.js';
-import { scoreGame, fixAbbr, processWaivers, migrateState } from '../src/lib/jonesCore.js';
+import { scoreGame, fixAbbr, processWaivers, migrateState, activeBait } from '../src/lib/jonesCore.js';
 const C_migrate = (s) => (s ? migrateState(s) : s);
 
 // The Jones League — stats sync + weekly waiver run.
@@ -165,6 +165,7 @@ export async function runWaivers(pool, { force = false } = {}) {
     if (!force && last && !last.undone && Date.now() - last.ts < 12 * 3600 * 1000) return { ok: true, skipped: 'waivers already ran in the last 12 hours' };
     const games = (await kv.get(K.games)) || {};
     const { state: next, run } = processWaivers(state, games, Date.now());
+    next.bait = activeBait(next);
     await kv.set(K.state, next);
     await kv.set(K.rev, Date.now().toString(36));
     return { ok: true, ran: true, won: run.won, failed: run.failed };

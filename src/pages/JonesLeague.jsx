@@ -8,7 +8,7 @@ import { Panel, Btn, inputStyle, PosTag, PlayerPicker } from '../components/Jone
 import JonesAdmin from '../components/JonesAdmin';
 
 // The Jones League — fantasy playoff league. Route /jones/league (real) and /jones/beta (test league).
-const TABS = [['standings', '🏆 Standings'], ['team', '🏈 My Team'], ['waivers', '📝 Waivers'], ['trades', '🔁 Trades'], ['activity', '📣 Activity'], ['rules', '📖 Rules']];
+const TABS = [['standings', '🏆 Standings'], ['team', '🏈 My Team'], ['waivers', '📝 Waivers'], ['trades', '🔁 Trades'], ['bait', '🪧 Trade Bait'], ['activity', '📣 Activity'], ['rules', '📖 Rules']];
 
 function useIdentity(pool) {
   const key = `jones-id-${pool}`;
@@ -21,6 +21,7 @@ export default function JonesLeague({ beta }) {
   const pool = beta ? 'beta' : 'live';
   const { data, error, reload } = useLeague(pool);
   const [tab, setTab] = useState('standings');
+  const [tradePrefill, setTradePrefill] = useState(null); // set by "Make an offer" on the trade block
   const [identity, setIdentity] = useIdentity(pool);
   const [toast, setToast] = useState(null);
   const [busy, setBusy] = useState(false);
@@ -85,7 +86,8 @@ export default function JonesLeague({ beta }) {
       {tab === 'standings' && <Standings state={state} standings={standings} order={order} me={me} games={games} />}
       {tab === 'team' && (me ? <MyTeam state={state} standings={standings} me={me} games={games} /> : <TeamLogin state={state} onLogin={setIdentity} flash={flash} pool={pool} />)}
       {tab === 'waivers' && (me ? <Waivers state={state} games={games} order={order} me={me} asTeam={asTeam} busy={busy} /> : <TeamLogin state={state} onLogin={setIdentity} flash={flash} pool={pool} />)}
-      {tab === 'trades' && (me ? <Trades state={state} games={games} me={me} asTeam={asTeam} busy={busy} /> : <TeamLogin state={state} onLogin={setIdentity} flash={flash} pool={pool} />)}
+      {tab === 'trades' && (me ? <Trades state={state} games={games} me={me} asTeam={asTeam} busy={busy} prefill={tradePrefill} clearPrefill={() => setTradePrefill(null)} /> : <TeamLogin state={state} onLogin={setIdentity} flash={flash} pool={pool} />)}
+      {tab === 'bait' && (me ? <TradeBait state={state} games={games} me={me} asTeam={asTeam} busy={busy} onOffer={(b) => { setTradePrefill({ toId: b.teamId, getId: b.player.id }); setTab('trades'); }} /> : <TeamLogin state={state} onLogin={setIdentity} flash={flash} pool={pool} />)}
       {tab === 'activity' && <Activity state={state} />}
       {tab === 'rules' && <Rules state={state} />}
       {tab === 'admin' && isAdmin && <JonesAdmin pool={pool} state={state} games={games} standings={standings} order={order} act={asAdmin} notify={adminNotify} />}
@@ -288,7 +290,7 @@ function Waivers({ state, games, order, me, asTeam, busy }) {
   const roster = C.currentRoster(state, me.id);
   const owned = useMemo(() => new Set([...C.ownerMap(state).keys()]), [state]);
   const [dropId, setDropId] = useState('');
-  const [add, setAdd] = useState(null);
+  const [adds, setAdds] = useState([]); // ordered choices for the one player being dropped
   const drop = roster.find(p => p.id === dropId);
   const myClaims = state.claims.filter(c => c.teamId === me.id && c.status === 'pending').sort((a, b) => a.rank - b.rank);
   const lastRun = state.runs[state.runs.length - 1];
@@ -299,7 +301,7 @@ function Waivers({ state, games, order, me, asTeam, busy }) {
     <div className="space-y-3">
       <Panel title="Waivers" sub={`Processed ${state.config.waiverLabel}. The lowest score picks first. You are currently #${myPrio} of ${order.length}.`}>
         <div style={{ color: T.muted, fontSize: 13, lineHeight: 1.5 }}>
-          Queue as many claims as you want and rank them. Each claim is <b style={{ color: T.cream }}>add a player + drop a player at the same position</b>. Every pass through the order, each team gets one successful claim — your top-ranked claim that’s still available.
+          Pick the player you’d drop, then list the players you’d like instead <b style={{ color: T.cream }}>in order of preference</b> (same position). When waivers run you get the first one on your list who’s still available, and the rest are skipped — you never lose the dropped player for nothing. Each team gets one successful claim per pass through the order.
         </div>
       </Panel>
 
@@ -307,7 +309,7 @@ function Waivers({ state, games, order, me, asTeam, busy }) {
         {myClaims.length === 0 && <div style={{ color: T.muted, fontSize: 13 }}>No claims queued.</div>}
         {myClaims.map((c, i) => (
           <div key={c.id} className="flex items-center justify-between gap-2" style={{ borderTop: i ? `1px solid ${T.line}` : 'none', padding: '8px 0', fontSize: 14 }}>
-            <span><b style={{ color: T.gold }}>{i + 1}.</b> <span style={{ color: T.green }}>+ {c.add.name}</span> <span style={{ color: T.muted, fontSize: 12 }}>{c.add.team}</span> &nbsp; <span style={{ color: T.red }}>− {c.drop.name}</span></span>
+            <span><b style={{ color: T.gold }}>{i + 1}.</b> <span style={{ color: T.green }}>+ {c.add.name}</span> <span style={{ color: T.muted, fontSize: 12 }}>{c.add.team}</span> &nbsp; <span style={{ color: T.red }}>− {c.drop.name}</span>{myClaims.slice(0, i).some(x => x.drop.id === c.drop.id) ? <span style={{ color: T.muted, fontSize: 11 }}> &nbsp;(backup — used only if the claims above for {c.drop.name.split(' ').slice(-1)[0]} fall through)</span> : null}</span>
             <span className="flex gap-1">
               <Btn small kind="ghost" disabled={busy || i === 0} onClick={() => asTeam('moveClaim', { claimId: c.id, dir: -1 })}>↑</Btn>
               <Btn small kind="ghost" disabled={busy || i === myClaims.length - 1} onClick={() => asTeam('moveClaim', { claimId: c.id, dir: 1 })}>↓</Btn>
@@ -317,10 +319,10 @@ function Waivers({ state, games, order, me, asTeam, busy }) {
         ))}
       </Panel>
 
-      <Panel title="Add a claim" sub="Step 1: who do you drop? Step 2: who do you want?">
+      <Panel title="Add claims" sub="Step 1: who do you drop? Step 2: who do you want — add as many as you like, best choice first.">
         {roster.length === 0 ? <div style={{ color: T.muted }}>Your roster is empty.</div> : (
           <div className="space-y-2">
-            <select value={dropId} onChange={e => { setDropId(e.target.value); setAdd(null); }} style={inputStyle}>
+            <select value={dropId} onChange={e => { setDropId(e.target.value); setAdds([]); }} style={inputStyle}>
               <option value="">1 · Drop…</option>
               {C.POSITIONS.flatMap(pos => roster.filter(p => p.pos === pos)).map(p => <option key={p.id} value={p.id}>{C.POS_LABEL[p.pos]} — {p.name} ({p.team})</option>)}
             </select>
@@ -328,8 +330,23 @@ function Waivers({ state, games, order, me, asTeam, busy }) {
               <>
                 {loading && <div style={{ color: T.muted, fontSize: 12 }}>Loading the NFL player list… {progress.loaded}/{progress.total}</div>}
                 {!loading && missingTeams.length > 0 && <div style={{ color: T.gold, fontSize: 12 }}>Couldn’t load: {missingTeams.join(', ')} <button onClick={retry} className="underline">retry</button></div>}
-                <PlayerPicker pool={players} pos={drop.pos} exclude={owned} value={add} onPick={setAdd} placeholder={`2 · Search for a ${C.POS_LABEL[drop.pos]} to add…`} />
-                <Btn disabled={!add || busy} onClick={async () => { const ok = await asTeam('addClaim', { add, dropId: drop.id }, 'Claim added to your queue.'); if (ok) { setAdd(null); } }}>Add claim</Btn>
+                <div style={{ border: `1px solid ${T.line}`, borderRadius: 8, padding: '8px 10px', background: T.panel2 }}>
+                  <div style={{ fontSize: 13 }}><span style={{ color: T.red, fontWeight: 800 }}>Dropping:</span> {drop.name} <span style={{ color: T.muted, fontSize: 12 }}>({C.POS_LABEL[drop.pos]}, {drop.team})</span></div>
+                  <div style={{ color: T.muted, fontSize: 12, margin: '6px 0 2px' }}>Your choices, best first:</div>
+                  {adds.length === 0 && <div style={{ color: T.muted, fontSize: 13 }}>None yet — search below and tap a player to add him.</div>}
+                  {adds.map((p, i) => (
+                    <div key={p.id} className="flex items-center justify-between gap-2" style={{ padding: '4px 0', fontSize: 14 }}>
+                      <span><b style={{ color: T.gold }}>{i + 1}.</b> <span style={{ color: T.green }}>+ {p.name}</span> <span style={{ color: T.muted, fontSize: 12 }}>{p.team}</span></span>
+                      <span className="flex gap-1">
+                        <Btn small kind="ghost" disabled={i === 0} onClick={() => setAdds(a => { const n = [...a]; [n[i - 1], n[i]] = [n[i], n[i - 1]]; return n; })}>↑</Btn>
+                        <Btn small kind="ghost" disabled={i === adds.length - 1} onClick={() => setAdds(a => { const n = [...a]; [n[i + 1], n[i]] = [n[i], n[i + 1]]; return n; })}>↓</Btn>
+                        <Btn small kind="red" onClick={() => setAdds(a => a.filter(x => x.id !== p.id))}>✕</Btn>
+                      </span>
+                    </div>
+                  ))}
+                </div>
+                <PlayerPicker pool={players} pos={drop.pos} exclude={new Set([...owned, ...adds.map(p => p.id)])} value={null} onPick={(p) => { if (p) setAdds(a => (a.some(x => x.id === p.id) ? a : [...a, p])); }} placeholder={`2 · Search for a ${C.POS_LABEL[drop.pos]} to add to your list…`} />
+                <Btn disabled={!adds.length || busy} onClick={async () => { const ok = await asTeam('addClaims', { adds, dropId: drop.id }, adds.length === 1 ? 'Claim added to your queue.' : `${adds.length} choices added to your queue.`); if (ok) setAdds([]); }}>{adds.length > 1 ? `Queue these ${adds.length} choices` : 'Add claim'}</Btn>
               </>
             )}
           </div>
@@ -343,9 +360,9 @@ function Waivers({ state, games, order, me, asTeam, busy }) {
       </Panel>
 
       {lastRun && (
-        <Panel title="Last waiver run" sub={`${fmtWhen(lastRun.ts)} · ${lastRun.won} won · ${lastRun.failed} failed${lastRun.undone ? ' · UNDONE' : ''}`}>
+        <Panel title="Last waiver run" sub={`${fmtWhen(lastRun.ts)} · ${lastRun.won} won · ${lastRun.failed} failed${lastRun.skipped ? ` · ${lastRun.skipped} backups not needed` : ''}${lastRun.undone ? ' · UNDONE' : ''}`}>
           <div className="space-y-1" style={{ fontSize: 13 }}>
-            {lastRun.results.map((r, i) => <div key={i}>{r.ok ? '✅' : '❌'} <b>{nm(r.teamId)}</b>: +{r.add.name} / −{r.drop.name}{r.reason ? <span style={{ color: T.muted }}> — {r.reason}</span> : null}</div>)}
+            {lastRun.results.map((r, i) => <div key={i}>{r.ok ? '✅' : r.skipped ? '⏭️' : '❌'} <b>{nm(r.teamId)}</b>: +{r.add.name} / −{r.drop.name}{r.reason ? <span style={{ color: T.muted }}> — {r.reason}</span> : null}</div>)}
             {lastRun.results.length === 0 && <div style={{ color: T.muted }}>There were no claims.</div>}
           </div>
         </Panel>
@@ -355,11 +372,17 @@ function Waivers({ state, games, order, me, asTeam, busy }) {
 }
 
 // ---------------- Trades ----------------
-function Trades({ state, games, me, asTeam, busy }) {
+function Trades({ state, games, me, asTeam, busy, prefill, clearPrefill }) {
   const win = C.tradeWindow(state, games);
   const [toId, setToId] = useState('');
   const [give, setGive] = useState([]);
   const [get, setGet] = useState([]);
+  // Coming from the Trade Bait tab: open the offer form with that team and player already picked.
+  useEffect(() => {
+    if (!prefill) return;
+    setToId(prefill.toId); setGive([]); setGet([prefill.getId]);
+    if (clearPrefill) clearPrefill();
+  }, [prefill]);
   const nm = (id) => state.teams.find(t => t.id === id)?.name || '?';
   const mine = C.currentRoster(state, me.id);
   const theirs = toId ? C.currentRoster(state, toId) : [];
@@ -424,6 +447,86 @@ function Trades({ state, games, me, asTeam, busy }) {
           {history.map(t => <div key={t.id} style={{ fontSize: 13, padding: '3px 0', color: t.status === 'accepted' ? T.cream : T.muted }}>{t.status === 'accepted' ? '✅' : '✖'} {nm(t.fromTeamId)} ⇄ {nm(t.toTeamId)}: {names(t.give)} for {names(t.get)} <i>({t.status})</i></div>)}
         </Panel>
       )}
+    </div>
+  );
+}
+
+// ---------------- Trade block ----------------
+function TradeBait({ state, games, me, asTeam, busy, onOffer }) {
+  const mine = C.currentRoster(state, me.id);
+  const listings = C.activeBait(state).slice().sort((a, b) => b.createdAt - a.createdAt);
+  const elim = C.eliminations(state, games);
+  const nm = (id) => state.teams.find(t => t.id === id)?.name || '?';
+  const [pid, setPid] = useState('');
+  const [want, setWant] = useState([]);
+  const [note, setNote] = useState('');
+  const [fOffer, setFOffer] = useState('');
+  const [fWant, setFWant] = useState('');
+  const toggleWant = (pos) => setWant(w => (w.includes(pos) ? w.filter(x => x !== pos) : [...w, pos]));
+  const shown = listings.filter(b => (!fOffer || b.player.pos === fOffer) && (!fWant || b.want.includes(fWant)));
+  const myListed = new Set(listings.filter(b => b.teamId === me.id).map(b => b.player.id));
+  const lbl = (p) => C.POS_LABEL[p] || p;
+  const post = async () => {
+    const ok = await asTeam('postBait', { playerId: pid, want, note }, myListed.has(pid) ? 'Listing updated.' : 'Posted to the trade block.');
+    if (ok) { setPid(''); setWant([]); setNote(''); }
+  };
+  return (
+    <div className="space-y-3">
+      <Panel title="Post a player to the trade block" sub="Tell everyone who you'd move and what position you want back. It's just a notice board — trades still go through the Trades tab.">
+        <div className="space-y-3">
+          <select value={pid} onChange={e => setPid(e.target.value)} style={inputStyle}>
+            <option value="">Choose one of your players…</option>
+            {C.POSITIONS.flatMap(pos => mine.filter(p => p.pos === pos)).map(p => <option key={p.id} value={p.id}>{p.name} — {lbl(p.pos)} ({p.team}){myListed.has(p.id) ? ' · listed' : ''}</option>)}
+          </select>
+          <div>
+            <div style={{ color: T.muted, fontSize: 12, marginBottom: 4 }}>Looking for (pick one or more positions)</div>
+            <div className="flex flex-wrap gap-2">
+              {C.POSITIONS.map(pos => {
+                const on = want.includes(pos);
+                return <button key={pos} onClick={() => toggleWant(pos)} style={{ padding: '4px 12px', borderRadius: 999, fontWeight: 800, fontSize: 13, border: `1px solid ${on ? T.gold : T.line}`, background: on ? '#4A3A10' : T.panel2, color: on ? T.gold : T.cream }}>{lbl(pos)}</button>;
+              })}
+            </div>
+          </div>
+          <input value={note} maxLength={140} onChange={e => setNote(e.target.value)} placeholder="Optional note (e.g. 'want a TE with a good matchup')" style={inputStyle} />
+          <Btn disabled={busy || !pid || !want.length} onClick={post}>{myListed.has(pid) ? 'Update listing' : 'Post to the block'}</Btn>
+        </div>
+      </Panel>
+
+      <Panel title={`The trade block (${listings.length})`}>
+        <div className="flex flex-wrap gap-2 mb-2">
+          <select value={fOffer} onChange={e => setFOffer(e.target.value)} style={{ ...inputStyle, width: 'auto' }}>
+            <option value="">Offering: any position</option>
+            {C.POSITIONS.map(p => <option key={p} value={p}>Offering {lbl(p)}</option>)}
+          </select>
+          <select value={fWant} onChange={e => setFWant(e.target.value)} style={{ ...inputStyle, width: 'auto' }}>
+            <option value="">Looking for: any position</option>
+            {C.POSITIONS.map(p => <option key={p} value={p}>Looking for {lbl(p)}</option>)}
+          </select>
+        </div>
+        {shown.length === 0 && <div style={{ color: T.muted, fontSize: 13 }}>{listings.length ? 'Nobody matches that filter.' : 'Nobody has posted anyone yet.'}</div>}
+        {shown.map(b => {
+          const mineB = b.teamId === me.id;
+          const out = elim[C.fixAbbr(b.player.team)];
+          return (
+            <div key={b.id} style={{ padding: '10px 0', borderTop: `1px solid ${T.line}`, ...(mineB ? { background: 'rgba(242,177,56,0.06)' } : null) }}>
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <div style={{ fontSize: 15 }}>
+                  <PosTag pos={b.player.pos} /> <b>{b.player.name}</b> <span style={{ color: T.muted, fontSize: 12 }}>({b.player.team})</span>
+                  {out ? <span style={{ color: T.red, fontSize: 11, marginLeft: 6 }}>team eliminated</span> : null}
+                </div>
+                <div style={{ color: T.muted, fontSize: 12 }}>{mineB ? 'You' : nm(b.teamId)} · {fmtWhen(b.createdAt)}</div>
+              </div>
+              <div style={{ fontSize: 13, marginTop: 3 }}>Looking for: {b.want.map(w => <PosTag key={w} pos={w} />).reduce((acc, el) => (acc.length ? [...acc, ' ', el] : [el]), [])}</div>
+              {b.note ? <div style={{ color: T.cream, fontSize: 13, marginTop: 3, fontStyle: 'italic' }}>“{b.note}”</div> : null}
+              <div className="mt-2">
+                {mineB
+                  ? <Btn small kind="ghost" disabled={busy} onClick={() => asTeam('removeBait', { baitId: b.id }, 'Removed from the trade block.')}>Remove</Btn>
+                  : <Btn small disabled={busy} onClick={() => onOffer(b)}>Make an offer →</Btn>}
+              </div>
+            </div>
+          );
+        })}
+      </Panel>
     </div>
   );
 }

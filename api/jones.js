@@ -84,6 +84,36 @@ const actions = {
     state.claims.push({ id: C.mkId(), teamId: team.id, add, drop, rank: mine.reduce((m, c) => Math.max(m, c.rank), 0) + 1, status: 'pending', createdAt: Date.now() });
     return { state, data: { ok: true } };
   },
+  // Several choices for ONE drop, in order of preference: the first one still available wins.
+  async addClaims({ state, games, body }) {
+    const team = requireTeam(state, body);
+    const drop = C.currentRoster(state, team.id).find(p => p.id === String(body.dropId));
+    if (!drop) bad('The player you are dropping is not on your roster.');
+    const list = Array.isArray(body.adds) ? body.adds : [];
+    if (!list.length) bad('Pick at least one player to add.');
+    if (list.length > 15) bad('That is too many choices for one player — 15 max.');
+    const mine = state.claims.filter(c => c.teamId === team.id && c.status === 'pending');
+    if (mine.length + list.length > 30) bad('That is a lot of claims — remove some first.');
+    const elim = C.eliminations(state, games);
+    const owners = C.ownerMap(state);
+    const seen = new Set();
+    let rank = mine.reduce((m, c) => Math.max(m, c.rank), 0);
+    const made = [];
+    for (const raw of list) {
+      const add = cleanPlayer(raw);
+      needAllowed(state, add);
+      if (elim[C.fixAbbr(add.team)]) bad(`${add.name}'s team (${add.team}) has been eliminated — pick a player from a team that is still alive.`);
+      const owner = owners.get(add.id);
+      if (owner) bad(`${add.name} is already on ${nameOf(state, owner)}.`);
+      if (drop.pos !== add.pos) bad(`Rosters have exact spots, so you can only swap a ${C.POS_LABEL[drop.pos]} for a ${C.POS_LABEL[drop.pos]}.`);
+      if (seen.has(add.id) || mine.some(c => c.add.id === add.id && c.drop.id === drop.id)) continue;
+      seen.add(add.id);
+      made.push({ id: C.mkId(), teamId: team.id, add, drop, rank: ++rank, status: 'pending', createdAt: Date.now() });
+    }
+    if (!made.length) bad('You already have those claims.');
+    state.claims.push(...made);
+    return { state, data: { ok: true, added: made.length } };
+  },
   async removeClaim({ state, body }) {
     const team = requireTeam(state, body);
     const c = state.claims.find(x => x.id === body.claimId && x.teamId === team.id && x.status === 'pending');
@@ -117,6 +147,37 @@ const actions = {
     if (err) bad(err);
     if (state.trades.filter(t => t.status === 'pending' && t.fromTeamId === team.id).length >= 10) bad('You have too many open trade offers.');
     state.trades.push(trade);
+    return { state, data: { ok: true } };
+  },
+  // ----- trade block -----
+  async postBait({ state, body }) {
+    const team = requireTeam(state, body);
+    const player = C.currentRoster(state, team.id).find(p => p.id === String(body.playerId));
+    if (!player) bad('That player is not on your roster.');
+    const want = [...new Set((Array.isArray(body.want) ? body.want : []).map(String))].filter(p => C.POSITIONS.includes(p));
+    if (!want.length) bad('Pick at least one position you are looking for.');
+    const note = String(body.note || '').trim().slice(0, 140);
+    state.bait = C.activeBait(state);
+    const existing = state.bait.find(b => b.teamId === team.id && b.player.id === player.id);
+    if (existing) { existing.want = want; existing.note = note; existing.createdAt = Date.now(); }
+    else {
+      if (state.bait.filter(b => b.teamId === team.id).length >= 8) bad('You already have 8 players on the trade block.');
+      state.bait.push({ id: C.mkId(), teamId: team.id, player, want, note, createdAt: Date.now() });
+      pushFeed(state, `${team.name} put ${player.name} (${player.pos === 'DST' ? 'D/ST' : player.pos}) on the trade block, looking for ${want.map(w => (w === 'DST' ? 'D/ST' : w)).join('/')}.`);
+    }
+    return { state, data: { ok: true } };
+  },
+  async removeBait({ state, body }) {
+    const team = requireTeam(state, body);
+    const b = (state.bait || []).find(x => x.id === body.baitId);
+    if (!b) return { data: { ok: true } };
+    if (b.teamId !== team.id) bad('That is not your listing.', 403);
+    state.bait = state.bait.filter(x => x.id !== b.id);
+    return { state, data: { ok: true } };
+  },
+  async adminRemoveBait({ state, body }) {
+    await requireAdmin(body);
+    state.bait = (state.bait || []).filter(x => x.id !== body.baitId);
     return { state, data: { ok: true } };
   },
   async respondTrade({ state, games, body }) {
@@ -258,7 +319,7 @@ const actions = {
     await requireAdmin(body);
     if (pool !== 'beta') bad('Only the beta league can be reset.');
     if (body.confirm !== 'RESET') bad('Type RESET to confirm.');
-    state.rosterLog = []; state.claims = []; state.trades = []; state.runs = []; state.adjustments = []; state.feed = [];
+    state.rosterLog = []; state.claims = []; state.trades = []; state.runs = []; state.adjustments = []; state.feed = []; state.bait = [];
     return { state, data: { ok: true } };
   },
 };
@@ -289,6 +350,7 @@ export default async function handler(req, res) {
       const games = (await kv.get(K.games)) || {};
       const result = await fn({ state, games, body, pool });
       if (result.state) {
+        result.state.bait = C.activeBait(result.state); // drop listings for players who left that roster
         await kv.set(K.state, result.state);
         await kv.set(K.rev, Date.now().toString(36));
       }

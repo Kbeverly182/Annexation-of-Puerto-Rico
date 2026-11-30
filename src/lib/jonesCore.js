@@ -56,6 +56,7 @@ export function allowedTeams(state) {
 
 // Brings an older stored beta state up to the current beta pool/elimination settings (once).
 export function migrateState(state) {
+  if (state && !Array.isArray(state.bait)) state.bait = [];
   if (state && state.pool === 'beta' && state.config && state.config.betaPoolV !== BETA_POOL_VERSION) {
     state.config.allowedTeams = [...BETA_TEAMS];
     state.config.eliminateAfter = [...BETA_ELIMINATE_AFTER];
@@ -114,6 +115,7 @@ export function initialState(pool) {
     runs: [],         // waiver runs: { id, ts, order:[{teamId,priority,...}], results:[...], undone? }
     adjustments: [],  // manual score fixes: { id, playerId, gameId, points, note }
     feed: [],         // { ts, text }
+    bait: [],         // trade block: { id, teamId, player:{id,name,pos,team}, want:[pos], note, createdAt }
   };
 }
 
@@ -294,12 +296,16 @@ export function processWaivers(state, games, now = Date.now()) {
 
   const results = [];
   const fail = (c, reason) => { c.status = 'failed'; c.reason = reason; c.runId = runId; results.push({ claimId: c.id, teamId: c.teamId, ok: false, add: c.add, drop: c.drop, reason }); };
+  // Backup claims: several claims can share one drop. Once the first of them wins, the rest are simply "not needed".
+  const wonDrops = new Set();
+  const skip = (c, reason) => { c.status = 'skipped'; c.reason = reason; c.runId = runId; results.push({ claimId: c.id, teamId: c.teamId, ok: false, skipped: true, add: c.add, drop: c.drop, reason }); };
   let guard = 0;
   while (Object.values(queues).some(q => q.length) && guard++ < 200) {
     for (const o of order) {
       const q = queues[o.teamId];
       while (q && q.length) {
         const c = q.shift();
+        if (!rosters[c.teamId].has(c.drop.id) && wonDrops.has(c.teamId + ':' + c.drop.id)) { skip(c, `Not needed — you already got a higher choice in place of ${c.drop.name}`); continue; }
         if (!rosters[c.teamId].has(c.drop.id)) { fail(c, `${c.drop.name} is no longer on your roster`); continue; }
         if (c.add.pos !== c.drop.pos) { fail(c, 'Position mismatch'); continue; }
         if (elim[fixAbbr(c.add.team)]) { fail(c, `${c.add.name}'s team (${c.add.team}) has been eliminated`); continue; }
@@ -312,6 +318,7 @@ export function processWaivers(state, games, now = Date.now()) {
         owned.set(c.drop.id, '__released__'); owned.set(c.add.id, c.teamId);
         next.rosterLog.push({ ts: now, teamId: c.teamId, type: 'drop', player: c.drop, source: 'waiver', runId });
         next.rosterLog.push({ ts: now, teamId: c.teamId, type: 'add', player: c.add, source: 'waiver', runId });
+        wonDrops.add(c.teamId + ':' + c.drop.id);
         c.status = 'won'; c.runId = runId;
         results.push({ claimId: c.id, teamId: c.teamId, ok: true, add: c.add, drop: c.drop });
         break; // one successful claim per team per pass
@@ -319,9 +326,10 @@ export function processWaivers(state, games, now = Date.now()) {
     }
   }
   const won = results.filter(r => r.ok).length;
-  const run = { id: runId, ts: now, order, results, won, failed: results.length - won };
+  const skipped = results.filter(r => r.skipped).length;
+  const run = { id: runId, ts: now, order, results, won, failed: results.length - won - skipped, skipped };
   next.runs.push(run);
-  next.feed.push({ ts: now, text: `Waivers processed: ${won} claim${won === 1 ? '' : 's'} won, ${results.length - won} failed.` });
+  next.feed.push({ ts: now, text: `Waivers processed: ${won} claim${won === 1 ? '' : 's'} won, ${run.failed} failed.` });
   next.feed = next.feed.slice(-200);
   return { state: next, run };
 }
@@ -391,6 +399,12 @@ export function tradeWindow(state, games, now = Date.now()) {
   if (!allFinal) return { open: false, reason: `Closed while ${current.label} games are being played. Opens after the last game.` };
   if (idx === rounds.length - 1) return { open: false, reason: 'The final round is complete.' };
   return { open: true, reason: `${current.label} is complete — open until ${rounds[idx + 1].label} kicks off.` };
+}
+
+// ---------- Trade block ----------
+// Listings whose player is still on that team's roster (anything else is stale and hidden / pruned).
+export function activeBait(state) {
+  return (state.bait || []).filter(b => (rosterAt(state, b.teamId) || []).some(p => p.id === b.player.id));
 }
 
 // ---------- Misc ----------

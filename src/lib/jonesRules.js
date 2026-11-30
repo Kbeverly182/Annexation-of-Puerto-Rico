@@ -27,6 +27,7 @@ export const JONES_RULES = [
     body: [
       'Waivers are processed Wednesday at 3:00 AM ET. Any player who was not drafted, or who was dropped, can be claimed. Every claim is an add + a drop of the same position (rosters have exact spots).',
       'You can queue as many claims as you like and rank them. The lowest score picks first, then the next lowest, and so on. Each pass through the order, every team gets one successful claim (its highest-ranked claim that is still available), and passes repeat until everyone’s claims are used up.',
+      'Backup choices: you can list several players you’d like in place of the same dropped player, best choice first. You get the first one still available; once you land one, your remaining choices for that same drop are skipped, so you only ever lose the player you dropped if you actually get someone back.',
       'Because some teams are on a bye in the first round, “lowest score” is measured as points per player who has played, so the order is fair. Ties go to the team with fewer players played, then to the league’s tiebreak order.',
     ],
   },

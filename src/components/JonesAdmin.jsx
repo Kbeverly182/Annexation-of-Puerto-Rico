@@ -102,6 +102,47 @@ function TeamsEditor({ state, act }) {
   );
 }
 
+function EliminationEditor({ state, games, act }) {
+  const rounds = state.config.rounds;
+  const auto = C.eliminations({ ...state, config: { ...state.config, teamOverrides: {} } }, games);
+  const [after, setAfter] = useState(() => new Set(state.config.eliminateAfter || []));
+  const [ov, setOv] = useState(() => ({ ...(state.config.teamOverrides || {}) }));
+  const pool = C.allowedTeams(state) || [];
+  const toggle = (id) => setAfter(s => { const n = new Set(s); n.has(id) ? n.delete(id) : n.add(id); return n; });
+  const setOne = (a, v) => setOv(o => { const n = { ...o }; if (v === 'auto') delete n[a]; else n[a] = v; return n; });
+  const rl = (id) => rounds.find(r => r.id === id)?.label || id;
+  return (
+    <div className="space-y-3">
+      <div style={{ color: T.muted, fontSize: 12 }}>After each ticked round, every NFL team that LOST its game is out: its players keep the points already scored, but their games in later rounds are ignored and they can't be claimed. A bye keeps a team alive; a tie eliminates nobody.</div>
+      <div className="flex flex-wrap gap-2">
+        {rounds.map(r => (
+          <label key={r.id} style={{ background: after.has(r.id) ? '#2A3560' : T.panel2, border: `1px solid ${after.has(r.id) ? T.gold : T.line}`, borderRadius: 999, padding: '3px 10px', fontSize: 12, fontWeight: 800, cursor: 'pointer' }}>
+            <input type="checkbox" checked={after.has(r.id)} onChange={() => toggle(r.id)} style={{ marginRight: 4 }} />Losers out after {r.label}
+          </label>
+        ))}
+      </div>
+      {pool.length > 0 && (
+        <div>
+          <div style={{ color: T.muted, fontSize: 12, marginBottom: 4 }}>Fix a team by hand if the automatic result is wrong (otherwise leave on Auto):</div>
+          <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+            {pool.map(a => (
+              <div key={a} className="flex items-center gap-2" style={{ fontSize: 12 }}>
+                <b style={{ width: 34 }}>{a}</b>
+                <select value={ov[a] || 'auto'} onChange={e => setOne(a, e.target.value)} style={{ ...inputStyle, padding: '3px 4px', fontSize: 12 }}>
+                  <option value="auto">Auto{auto[a] ? ` (out after ${rl(auto[a])})` : ' (alive)'}</option>
+                  <option value="alive">Force alive</option>
+                  {rounds.map(r => <option key={r.id} value={r.id}>Out after {r.label}</option>)}
+                </select>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+      <Btn onClick={() => act('adminConfig', { patch: { eliminateAfter: [...after], teamOverrides: ov } }, 'Elimination settings saved.')}>Save eliminations</Btn>
+    </div>
+  );
+}
+
 function TeamPoolEditor({ state, act }) {
   const current = C.allowedTeams(state);
   const [sel, setSel] = useState(() => new Set(current || []));
@@ -174,6 +215,13 @@ export default function JonesAdmin({ pool, state, games, standings, order, act, 
         <details>
           <summary style={{ cursor: 'pointer', color: T.gold, fontWeight: 800 }}>Change which NFL teams count</summary>
           <div className="mt-3"><TeamPoolEditor key={(state.config.allowedTeams || []).join(',')} state={state} act={act} /></div>
+        </details>
+      </Panel>
+
+      <Panel title="Eliminations (playoff simulation)" sub={(state.config.eliminateAfter || []).length ? `Losers are out after: ${(state.config.eliminateAfter || []).map(id => state.config.rounds.find(r => r.id === id)?.label || id).join(', ')}.` : 'Off — every team keeps counting.'}>
+        <details>
+          <summary style={{ cursor: 'pointer', color: T.gold, fontWeight: 800 }}>Change elimination rules</summary>
+          <div className="mt-3"><EliminationEditor key={JSON.stringify([state.config.eliminateAfter, state.config.teamOverrides])} state={state} games={games} act={act} /></div>
         </details>
       </Panel>
 

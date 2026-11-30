@@ -41,7 +41,10 @@ export const BETA_ROUNDS = [
 // Beta only: the NFL teams whose players are in the beta pool. Drawn at random for the Week 13 test — six real
 // Week 13 games among these teams (like the six Wild Card games) plus LV and NYJ, who are on a bye that week
 // (like the two top seeds). Players from every other NFL team are NOT part of the beta.
-export const BETA_TEAMS = ['ARI', 'ATL', 'CHI', 'DET', 'HOU', 'JAX', 'KC', 'LAR', 'LV', 'NYJ', 'PHI', 'PIT', 'TEN', 'WAS'];
+// Week 13 games among these: KC@LAR, DET@ATL, JAX@CHI, SF@NYG, WAS@TEN, HOU@PIT. LV and NYJ are on bye.
+export const BETA_TEAMS = ['ATL', 'CHI', 'DET', 'HOU', 'JAX', 'KC', 'LAR', 'LV', 'NYG', 'NYJ', 'PIT', 'SF', 'TEN', 'WAS'];
+export const BETA_POOL_VERSION = 2;
+export const BETA_ELIMINATE_AFTER = ['w13', 'w14'];
 export const BETA_BYES = ['LV', 'NYJ'];
 
 // null = every NFL team is allowed.
@@ -49,6 +52,40 @@ export function allowedTeams(state) {
   const a = state.config?.allowedTeams;
   if (Array.isArray(a)) return a.length ? a : null;
   return state.pool === 'beta' ? BETA_TEAMS : null;
+}
+
+// Brings an older stored beta state up to the current beta pool/elimination settings (once).
+export function migrateState(state) {
+  if (state && state.pool === 'beta' && state.config && state.config.betaPoolV !== BETA_POOL_VERSION) {
+    state.config.allowedTeams = [...BETA_TEAMS];
+    state.config.eliminateAfter = [...BETA_ELIMINATE_AFTER];
+    state.config.betaPoolV = BETA_POOL_VERSION;
+  }
+  return state;
+}
+
+const sortedRounds = (state) => (state.config?.rounds || []).slice().sort((a, b) => a.start.localeCompare(b.start));
+
+// Which NFL teams are out, and after which round: { ABBR: roundId }. A team is out when it LOSES a final game in a
+// round listed in config.eliminateAfter (a tie eliminates nobody; a bye keeps you alive). Its players keep the points
+// they already scored but their games in LATER rounds are ignored, and they can't be claimed.
+export function eliminations(state, games) {
+  const cfg = state.config || {};
+  const out = {};
+  for (const r of sortedRounds(state)) {
+    if (!(cfg.eliminateAfter || []).includes(r.id)) continue;
+    for (const g of Object.values(games || {})) {
+      if (!g || g.round !== r.id || g.state !== 'post' || g.homeScore == null || g.awayScore == null || g.homeScore === g.awayScore) continue;
+      const loser = g.homeScore < g.awayScore ? g.home : g.away;
+      if (loser && !out[loser]) out[loser] = r.id;
+    }
+  }
+  const ids = sortedRounds(state).map(r => r.id);
+  for (const [abbr, v] of Object.entries(cfg.teamOverrides || {})) {
+    if (v === 'alive') delete out[abbr];
+    else if (ids.includes(v)) out[abbr] = v;
+  }
+  return out;
 }
 
 export function initialState(pool) {
@@ -64,6 +101,9 @@ export function initialState(pool) {
       tiebreakOrder: [],        // team ids; earlier = earlier waiver pick when everything else ties
       entryFee: 40,
       allowedTeams: pool === 'beta' ? BETA_TEAMS : [], // NFL teams whose players can be used ([] = all 32)
+      eliminateAfter: pool === 'beta' ? BETA_ELIMINATE_AFTER : [], // rounds after which the losing NFL teams are out (their players are ignored afterwards)
+      teamOverrides: {},        // { ABBR: roundId | 'alive' } commissioner fixes to the automatic eliminations
+      betaPoolV: pool === 'beta' ? BETA_POOL_VERSION : 0,
       joinOpen: true,           // managers can add their own team from the link
       maxTeams: 14,
     },
@@ -182,6 +222,9 @@ export function scoreGame(gs, twoPtIds = [], nameById = {}) {
 export function computeStandings(state, games, now = Date.now()) {
   const gl = Object.values(games || {}).filter(g => g && g.state && g.state !== 'pre');
   const adj = state.adjustments || [];
+  const elim = eliminations(state, games);
+  const rIdx = Object.fromEntries(sortedRounds(state).map((r, i) => [r.id, i]));
+  const ignored = (p, g) => { const e = elim[fixAbbr(p.team)]; return !!e && rIdx[g.round] > rIdx[e]; };
   const out = [];
   for (const team of state.teams || []) {
     const per = new Map(); // playerId -> { player, games:[{gameId, round, pts}] }
@@ -189,6 +232,7 @@ export function computeStandings(state, games, now = Date.now()) {
       const kt = Date.parse(g.kickoff) || 0;
       const roster = rosterAt(state, team.id, kt);
       for (const p of roster) {
+        if (ignored(p, g)) continue;
         const has = g.pts && Object.prototype.hasOwnProperty.call(g.pts, p.id);
         const myAdj = adj.filter(a => a.playerId === p.id && a.gameId === g.id);
         if (!has && !myAdj.length) continue;
@@ -234,6 +278,7 @@ export function priorityOrder(state, standings) {
 export function processWaivers(state, games, now = Date.now()) {
   const next = JSON.parse(JSON.stringify(state));
   const standings = computeStandings(next, games, now);
+  const elim = eliminations(next, games);
   const order = priorityOrder(next, standings);
   const runId = mkId();
   const rosters = {}; // teamId -> Map(playerId -> player)
@@ -257,6 +302,7 @@ export function processWaivers(state, games, now = Date.now()) {
         const c = q.shift();
         if (!rosters[c.teamId].has(c.drop.id)) { fail(c, `${c.drop.name} is no longer on your roster`); continue; }
         if (c.add.pos !== c.drop.pos) { fail(c, 'Position mismatch'); continue; }
+        if (elim[fixAbbr(c.add.team)]) { fail(c, `${c.add.name}'s team (${c.add.team}) has been eliminated`); continue; }
         if (owned.has(c.add.id)) {
           const who = owned.get(c.add.id);
           fail(c, who === '__released__' ? `${c.add.name} was just dropped — available next run` : `${c.add.name} went to ${teamName(who)}`);

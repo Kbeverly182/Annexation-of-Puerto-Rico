@@ -84,7 +84,7 @@ export default function JonesLeague({ beta }) {
 
       {tab === 'standings' && <Standings state={state} standings={standings} order={order} me={me} games={games} />}
       {tab === 'team' && (me ? <MyTeam state={state} standings={standings} me={me} games={games} /> : <TeamLogin state={state} onLogin={setIdentity} flash={flash} pool={pool} />)}
-      {tab === 'waivers' && (me ? <Waivers state={state} order={order} me={me} asTeam={asTeam} busy={busy} /> : <TeamLogin state={state} onLogin={setIdentity} flash={flash} pool={pool} />)}
+      {tab === 'waivers' && (me ? <Waivers state={state} games={games} order={order} me={me} asTeam={asTeam} busy={busy} /> : <TeamLogin state={state} onLogin={setIdentity} flash={flash} pool={pool} />)}
       {tab === 'trades' && (me ? <Trades state={state} games={games} me={me} asTeam={asTeam} busy={busy} /> : <TeamLogin state={state} onLogin={setIdentity} flash={flash} pool={pool} />)}
       {tab === 'activity' && <Activity state={state} />}
       {tab === 'rules' && <Rules state={state} />}
@@ -183,13 +183,19 @@ function Standings({ state, standings, order, me, games }) {
   const cols = [['QB', 0], ['RB', 0], ['RB', 1], ['WR', 0], ['WR', 1], ['TE', 0], ['K', 0], ['DST', 0]];
   const allowed = C.allowedTeams(state);
   const gl = Object.values(games).filter(g => !allowed || allowed.includes(g.home) || allowed.includes(g.away));
+  const elim = C.eliminations(state, games);
+  const roundLabel = (rid) => state.config.rounds.find(r => r.id === rid)?.label || rid;
+  const elimOn = (state.config.eliminateAfter || []).length > 0;
   if (!state.teams.length) return <Panel title="Standings"><div style={{ color: T.muted }}>The league hasn’t been set up yet.</div></Panel>;
   return (
     <div className="space-y-3">
       {allowed && (
-        <Panel title={`Player pool: ${allowed.length} NFL teams`} sub="Only players from these teams can be drafted or claimed.">
+        <Panel title={`Player pool: ${allowed.length} NFL teams`} sub={elimOn ? `Only players from these teams can be drafted or claimed. After ${(state.config.eliminateAfter || []).map(roundLabel).join(' and ')}, teams that lose are eliminated — their players are ignored from the next week on, like the playoffs. ${allowed.filter(a => !elim[a]).length} of ${allowed.length} still alive.` : 'Only players from these teams can be drafted or claimed.'}>
           <div className="flex flex-wrap gap-1">
-            {allowed.map(a => <span key={a} style={{ background: T.panel2, border: `1px solid ${C.BETA_BYES.includes(a) && state.pool === 'beta' ? T.gold : T.line}`, borderRadius: 999, padding: '2px 10px', fontSize: 12, fontWeight: 800 }}>{a}{C.BETA_BYES.includes(a) && state.pool === 'beta' ? ' · bye wk 13' : ''}</span>)}
+            {allowed.map(a => {
+              const outR = elim[a]; const bye = C.BETA_BYES.includes(a) && state.pool === 'beta' && !outR;
+              return <span key={a} style={{ background: T.panel2, border: `1px solid ${outR ? '#6B2A2A' : bye ? T.gold : T.line}`, color: outR ? '#C98A8A' : undefined, opacity: outR ? 0.75 : 1, textDecoration: outR ? 'line-through' : 'none', borderRadius: 999, padding: '2px 10px', fontSize: 12, fontWeight: 800 }}>{a}{outR ? <span style={{ textDecoration: 'none', display: 'inline-block', marginLeft: 4 }}> out after {roundLabel(outR)}</span> : bye ? ' · bye wk 13' : ''}</span>;
+            })}
           </div>
         </Panel>
       )}
@@ -246,6 +252,7 @@ function MyTeam({ state, standings, me, games }) {
   const rounds = state.config.rounds;
   const label = (rid) => rounds.find(r => r.id === rid)?.label || rid;
   const counted = new Set(C.POSITIONS.flatMap(p => (st?.slots[p] || []).map(s => s.playerId)));
+  const elim = C.eliminations(state, games);
   return (
     <div className="space-y-3">
       <Panel title={me.name} sub={`Team total ${C.fmtPts(st?.total || 0)} · ${st?.played || 0} of 8 spots have scored`}>
@@ -261,6 +268,7 @@ function MyTeam({ state, standings, me, games }) {
                 <div style={{ color: T.muted, fontSize: 12, marginTop: 4 }}>
                   {per ? per.games.map(g => `${label(g.round)}: ${C.fmtPts(g.pts)}`).join('  ·  ') : 'Hasn’t played yet while on your roster'}
                 </div>
+                {elim[C.fixAbbr(p.team)] && <div style={{ color: '#E0787A', fontSize: 11, marginTop: 2 }}>✗ {p.team} was eliminated after {label(elim[C.fixAbbr(p.team)])} — later games are ignored. Swap this player on waivers.</div>}
                 {counted.has(p.id) && <div style={{ color: T.green, fontSize: 11, marginTop: 2 }}>✓ counting toward your total (best game)</div>}
               </div>
             );
@@ -272,10 +280,11 @@ function MyTeam({ state, standings, me, games }) {
 }
 
 // ---------------- Waivers ----------------
-function Waivers({ state, order, me, asTeam, busy }) {
+function Waivers({ state, games, order, me, asTeam, busy }) {
   const { players: allPlayers, loading, progress, retry, missingTeams } = usePlayerPool();
   const allowed = C.allowedTeams(state);
-  const players = useMemo(() => (allowed ? allPlayers.filter(p => allowed.includes(p.team)) : allPlayers), [allPlayers, state.config.allowedTeams]);
+  const elim = useMemo(() => C.eliminations(state, games), [state, games]);
+  const players = useMemo(() => allPlayers.filter(p => (!allowed || allowed.includes(p.team)) && !elim[C.fixAbbr(p.team)]), [allPlayers, state.config.allowedTeams, elim]);
   const roster = C.currentRoster(state, me.id);
   const owned = useMemo(() => new Set([...C.ownerMap(state).keys()]), [state]);
   const [dropId, setDropId] = useState('');

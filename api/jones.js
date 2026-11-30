@@ -67,10 +67,12 @@ const actions = {
   },
   async login({ state, body }) { requireTeam(state, body); return { data: { ok: true } }; },
 
-  async addClaim({ state, body }) {
+  async addClaim({ state, games, body }) {
     const team = requireTeam(state, body);
     const add = cleanPlayer(body.add);
     needAllowed(state, add);
+    const outAfter = C.eliminations(state, games)[C.fixAbbr(add.team)];
+    if (outAfter) bad(`${add.name}'s team (${add.team}) has been eliminated — pick a player from a team that is still alive.`);
     const owner = C.ownerMap(state).get(add.id);
     if (owner) bad(`${add.name} is already on ${nameOf(state, owner)}.`);
     const drop = C.currentRoster(state, team.id).find(p => p.id === String(body.dropId));
@@ -204,6 +206,12 @@ const actions = {
     if (Array.isArray(p.tiebreakOrder)) c.tiebreakOrder = p.tiebreakOrder.filter(id => state.teams.some(t => t.id === id));
     if (Number.isFinite(Number(p.entryFee))) c.entryFee = Number(p.entryFee);
     if (typeof p.joinOpen === 'boolean') c.joinOpen = p.joinOpen;
+    if (Array.isArray(p.eliminateAfter)) { const ids = (c.rounds || []).map(r => r.id); c.eliminateAfter = p.eliminateAfter.map(String).filter(id => ids.includes(id)); }
+    if (p.teamOverrides && typeof p.teamOverrides === 'object') {
+      const ids = (c.rounds || []).map(r => r.id); const o = {};
+      for (const [a, v] of Object.entries(p.teamOverrides)) if (/^[A-Z]{2,3}$/.test(a) && (v === 'alive' || ids.includes(v))) o[a] = v;
+      c.teamOverrides = o;
+    }
     if (Array.isArray(p.allowedTeams)) c.allowedTeams = [...new Set(p.allowedTeams.map(String).filter(t => /^[A-Z]{2,3}$/.test(t)))];
     if (Number.isFinite(Number(p.maxTeams)) && Number(p.maxTeams) >= 2 && Number(p.maxTeams) <= 30) c.maxTeams = Math.floor(Number(p.maxTeams));
     if (Array.isArray(p.rounds)) {
@@ -265,7 +273,7 @@ export default async function handler(req, res) {
         return res.status(200).json({ rev: rev == null ? null : String(rev) });
       }
       const rev = await kv.get(K.rev);
-      const state = (await kv.get(K.state)) || C.initialState(pool);
+      const state = C.migrateState((await kv.get(K.state)) || C.initialState(pool));
       const games = (await kv.get(K.games)) || {};
       return res.status(200).json({ state: C.sanitizeState(state), games, rev: rev == null ? null : String(rev), serverNow: Date.now() });
     }
@@ -277,7 +285,7 @@ export default async function handler(req, res) {
     if (!fn) return res.status(400).json({ ok: false, error: 'Unknown action.' });
     const K = jonesKeys(pool);
     const out = await withLock(pool, async () => {
-      const state = (await kv.get(K.state)) || C.initialState(pool);
+      const state = C.migrateState((await kv.get(K.state)) || C.initialState(pool));
       const games = (await kv.get(K.games)) || {};
       const result = await fn({ state, games, body, pool });
       if (result.state) {

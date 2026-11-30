@@ -1,6 +1,7 @@
 import { kv } from '@vercel/kv';
 import { fetchGameStats } from './sync-lineup.js';
-import { scoreGame, fixAbbr, processWaivers } from '../src/lib/jonesCore.js';
+import { scoreGame, fixAbbr, processWaivers, migrateState } from '../src/lib/jonesCore.js';
+const C_migrate = (s) => (s ? migrateState(s) : s);
 
 // The Jones League — stats sync + weekly waiver run.
 //   /api/sync-jones                      (cron, every ~15 min) pulls ESPN scores/stats for both pools (live + beta)
@@ -102,7 +103,7 @@ async function namesForTeams(abbrs) {
 export async function syncOne(pool) {
   try {
     const K = jonesKeys(pool);
-    const state = await kv.get(K.state);
+    const state = C_migrate(await kv.get(K.state));
     const rounds = state?.config?.rounds || [];
     if (!rounds.length) return { ok: true, updated: false, note: 'league not set up yet' };
 
@@ -157,7 +158,7 @@ export async function runWaivers(pool, { force = false } = {}) {
   const K = jonesKeys(pool);
   await syncOne(pool); // fresh stats first, so waiver priority is based on current scores
   return withLock(pool, async () => {
-    const state = await kv.get(K.state);
+    const state = C_migrate(await kv.get(K.state));
     if (!state) return { ok: true, skipped: 'league not set up' };
     if (!force && !(state.claims || []).some(c => c.status === 'pending')) return { ok: true, skipped: 'no pending claims' };
     const last = state.runs?.[state.runs.length - 1];

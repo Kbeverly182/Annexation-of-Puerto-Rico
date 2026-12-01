@@ -201,7 +201,7 @@ function Standings({ state, standings, order, me, games }) {
           </div>
         </Panel>
       )}
-      <Panel title="Standings" sub="Each position counts its BEST single game while on your roster — totals do not pile up. Higher is better.">
+      <Panel title="Standings" sub="Your team score is the total of your 8 positions. Each position counts its single best game while on your roster (a player’s games don’t pile up). Higher is better.">
         <div style={{ overflowX: 'auto' }}>
           <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13, minWidth: 760 }}>
             <thead>

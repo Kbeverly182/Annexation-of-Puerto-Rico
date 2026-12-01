@@ -15,11 +15,13 @@ export const JONES_RULES = [
     ],
   },
   {
-    heading: 'Points do NOT add up across the playoffs',
+    heading: 'How your team score works',
     body: [
+      'Your team score is the total points from your 8 positions (QB, RB, RB, WR, WR, TE, K, D/ST). The highest team total after the Super Bowl wins.',
+      'Within a position, games do NOT add up across the playoffs:',
       'Each position scores its best single game while the player was on your roster. If Josh Allen scores 26 in round one and 24 in round two, your QB total is 26 — not 50.',
       'For RB and WR (two spots each) it is your two best different players. If Davante Adams scores 18 and Parker Washington scores 5 in round one and they repeat it in round two, you cannot use Adams’ 18 in both spots — it is still 18 and 5.',
-      'Your team total is the sum of all eight positions. The highest team total after the Super Bowl wins.',
+      'Add the eight position scores together and that is your team total.',
     ],
   },
   {

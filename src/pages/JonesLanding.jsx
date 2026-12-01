@@ -15,7 +15,7 @@ export default function JonesLanding() {
             <h1 style={{ fontFamily: 'Impact, Haettenschweiler, "Arial Narrow Bold", sans-serif', fontSize: 'clamp(36px, 9vw, 60px)', letterSpacing: 2, color: C.gold, lineHeight: 1.05, textTransform: 'uppercase' }}>
               The Jones League
             </h1>
-            <div style={{ color: C.muted, marginTop: 8, fontSize: 15 }}>The NFL playoffs fantasy league · 14 teams · best single game wins</div>
+            <div style={{ color: C.muted, marginTop: 8, fontSize: 15 }}>The NFL playoffs fantasy league · 14 teams · highest 8-position total wins</div>
             <div className="flex flex-wrap justify-center sm:justify-start gap-3 mt-6">
               <Link to="/jones/league" style={{ background: C.gold, color: '#1A1205', padding: '12px 22px', borderRadius: 10, fontWeight: 800, textDecoration: 'none' }}>Enter the league →</Link>
               <Link to="/jones/beta" style={{ background: 'transparent', color: C.gold, padding: '12px 22px', borderRadius: 10, fontWeight: 800, textDecoration: 'none', border: `2px solid ${C.gold}` }}>🧪 Beta test league</Link>

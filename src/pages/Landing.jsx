@@ -245,53 +245,6 @@ export default function Landing() {
             </a>
           </div>
 
-          {/* THE POULTRY BOWL — Thanksgiving-week pool. Stays locked (clicking shows a note) until the
-              admin ticks "Open the pool to everyone" on the Poultry Bowl page, then it links through. */}
-          {(pbTeaser || isAdmin) && (
-          <div className="mb-2">
-            {isAdmin && !pbTeaser && (
-              <div className="font-mono text-[10px] uppercase px-2 py-1 rounded mb-1" style={{ background: '#C1443A22', border: '1px solid #C1443A', color: '#C1443A' }}>Admin preview — the public can't see this yet</div>
-            )}
-            <div className="relative flex items-center justify-center gap-2 px-2 pt-3 pb-1">
-              <span className="pb-sparkle" style={{ left: '4%', top: '2px', fontSize: '18px', animationDelay: '0s' }}>✦</span>
-              <span className="pb-sparkle" style={{ left: '30%', top: '-4px', fontSize: '12px', animationDelay: '0.5s' }}>✦</span>
-              <span className="pb-sparkle" style={{ right: '28%', top: '0px', fontSize: '15px', animationDelay: '1s' }}>✦</span>
-              <span className="pb-sparkle" style={{ right: '3%', top: '6px', fontSize: '20px', animationDelay: '0.3s' }}>✦</span>
-              <span className="pb-sparkle" style={{ left: '48%', bottom: '-2px', fontSize: '13px', animationDelay: '0.8s' }}>✦</span>
-              <svg className="pb-arrow" width="34" height="44" viewBox="0 0 34 44">
-                <rect x="11" y="2" width="12" height="22" rx="4" fill="#E23D3D" />
-                <polygon points="2,22 32,22 17,42" fill="#E23D3D" />
-              </svg>
-              <div className="pb-text" style={{ fontSize: '27px' }}>
-                Click here for<br />the Poultry Bowl!
-              </div>
-              <svg className="pb-arrow" width="34" height="44" viewBox="0 0 34 44" style={{ animationDelay: '0.4s' }}>
-                <rect x="11" y="2" width="12" height="22" rx="4" fill="#E23D3D" />
-                <polygon points="2,22 32,22 17,42" fill="#E23D3D" />
-              </svg>
-            </div>
-            <button
-              type="button"
-              className="pb-card"
-              onClick={() => { if (pbOpen) { navigate('/poultry'); return; } setPbMsg(true); setTimeout(() => setPbMsg(false), 5000); }}
-              aria-label="The Poultry Bowl — Thanksgiving week pool (opening soon)"
-            >
-              <img src="/poultry-bowl.jpg" alt="A turkey in a football helmet carrying a football" style={{ display: 'block', width: '100%', height: 'auto' }} />
-              <span className="font-mono uppercase" style={{ position: 'absolute', top: 8, right: 8, background: '#1C2823dd', color: '#FFE27A', border: '1px solid #E8A23D', borderRadius: 4, padding: '2px 8px', fontSize: 10, letterSpacing: '0.06em' }}>
-                {pbOpen ? '🏈 Now open — tap to play!' : '🔒 Opening soon'}
-              </span>
-              <span className="font-mono uppercase" style={{ position: 'absolute', left: 0, right: 0, bottom: 0, background: 'linear-gradient(transparent, #000000cc)', color: '#FFFFFF', padding: '22px 10px 8px', fontSize: 11, letterSpacing: '0.05em', textAlign: 'center' }}>
-                Thanksgiving Week · 5 games · Entry 20 units
-              </span>
-            </button>
-            {pbMsg && (
-              <div className="font-mono text-xs mt-2 px-3 py-2 rounded" style={{ background: '#FFF6DD', border: '1px solid #E8A23D', color: '#7A4A00' }}>
-                🦃 Gobble gobble! The Poultry Bowl isn't open yet — Kenny is still cooking up the rules. Check back soon!
-              </div>
-            )}
-          </div>
-          )}
-
           {POOLS.map(pool => {
             const Icon = pool.icon;
             const Wrapper = pool.comingSoon ? 'div' : Link;
@@ -333,6 +286,26 @@ export default function Landing() {
               </Wrapper>
             );
           })}
+
+          {/* THE POULTRY BOWL — finished. Kept as a small "archive" card below the live pools so the
+              final standings and history stay one tap away. */}
+          {(pbOpen || isAdmin) && (
+            <Link
+              to="/poultry"
+              className="pool-card block rounded px-5 py-3 flex items-center gap-4"
+              style={{ '--accent': '#E8A23D', background: '#E8A23D0d', border: '1px solid #E5E3DD', borderLeft: '5px solid #E8A23D', boxShadow: '0 1px 3px rgba(0,0,0,0.06)' }}
+            >
+              <img src="/poultry-bowl.jpg" alt="" style={{ width: 44, height: 44, borderRadius: '50%', objectFit: 'cover', flexShrink: 0, filter: 'grayscale(0.35)' }} />
+              <div className="flex-1">
+                <div className="font-head text-base uppercase tracking-wide flex items-center gap-2">
+                  🦃 The Poultry Bowl
+                  <span className="font-mono text-[10px] px-2 py-0.5 rounded uppercase" style={{ background: '#EFEDE8', color: '#7A8580', border: '1px solid #E5E3DD' }}>Archived</span>
+                </div>
+                <div className="font-mono text-xs" style={{ color: '#7A8580' }}>Thanksgiving week · final results, picks and payouts</div>
+              </div>
+              <ChevronRight size={18} className="shrink-0" color="#E8A23D" />
+            </Link>
+          )}
         </div>
 
         {/* Logo — the focal visual */}

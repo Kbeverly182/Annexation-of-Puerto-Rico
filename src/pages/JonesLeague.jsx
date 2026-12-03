@@ -183,6 +183,8 @@ function Standings({ state, standings, order, me, games }) {
   let rank = 0, last = null;
   const ranked = rows.map((r, i) => { if (last === null || r.total !== last) rank = i + 1; last = r.total; return { ...r, rank }; });
   const cols = [['QB', 0], ['RB', 0], ['RB', 1], ['WR', 0], ['WR', 1], ['TE', 0], ['K', 0], ['DST', 0]];
+  const [openTeams, setOpenTeams] = useState([]); // teams whose roster is expanded
+  const toggleTeam = (id) => setOpenTeams(o => (o.includes(id) ? o.filter(x => x !== id) : [...o, id]));
   const allowed = C.allowedTeams(state);
   const gl = Object.values(games).filter(g => !allowed || allowed.includes(g.home) || allowed.includes(g.away));
   const elim = C.eliminations(state, games);
@@ -201,7 +203,7 @@ function Standings({ state, standings, order, me, games }) {
           </div>
         </Panel>
       )}
-      <Panel title="Standings" sub="Your team score is the total of your 8 positions. Each position counts its single best game while on your roster (a player’s games don’t pile up). Higher is better.">
+      <Panel title="Standings" sub="Tap a team name to see its roster. Your team score is the total of your 8 positions. Each position counts its single best game while on your roster (a player’s games don’t pile up). Higher is better.">
         <div style={{ overflowX: 'auto' }}>
           <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13, minWidth: 760 }}>
             <thead>
@@ -215,10 +217,12 @@ function Standings({ state, standings, order, me, games }) {
               {ranked.map(r => {
                 const t = state.teams.find(x => x.id === r.teamId);
                 const mine = me && me.id === r.teamId;
+                const isOpen = openTeams.includes(r.teamId);
                 return (
-                  <tr key={r.teamId} style={{ background: mine ? '#26305A' : 'transparent', borderTop: `1px solid ${T.line}` }}>
+                  <React.Fragment key={r.teamId}>
+                  <tr style={{ background: mine ? '#26305A' : 'transparent', borderTop: `1px solid ${T.line}` }}>
                     <td style={{ padding: '8px 6px', fontWeight: 800, color: r.rank === 1 ? T.gold : T.cream }}>{r.rank}</td>
-                    <td style={{ whiteSpace: 'nowrap', paddingRight: 8 }}><b>{t?.name}</b><div style={{ color: T.muted, fontSize: 11 }}>{t?.owner}</div></td>
+                    <td style={{ whiteSpace: 'nowrap', paddingRight: 8 }}><button type="button" onClick={() => toggleTeam(r.teamId)} aria-expanded={isOpen} style={{ textAlign: 'left', color: T.cream, background: 'transparent', border: 'none', padding: 0, cursor: 'pointer' }}><b style={{ textDecoration: 'underline', textDecorationColor: T.gold, textUnderlineOffset: 3 }}>{t?.name}</b> <span style={{ color: T.gold, fontSize: 11 }}>{isOpen ? '▲' : '▼'}</span><div style={{ color: T.muted, fontSize: 11 }}>{t?.owner}</div></button></td>
                     <td align="center" style={{ fontWeight: 900, fontSize: 18, color: T.gold }}>{C.fmtPts(r.total)}</td>
                     {cols.map(([p, i], k) => {
                       const s = r.slots[p][i];
@@ -226,6 +230,17 @@ function Standings({ state, standings, order, me, games }) {
                     })}
                     <td align="center" style={{ color: T.muted }}>{prio[r.teamId]}</td>
                   </tr>
+                  {isOpen && (
+                    <tr style={{ background: mine ? '#26305A' : 'transparent' }}>
+                      <td colSpan={12} style={{ padding: '4px 6px 14px' }}>
+                        <div style={{ position: 'sticky', left: 0, width: 'min(100%, 92vw)' }}>
+                          <div style={{ color: T.muted, fontSize: 12, marginBottom: 6 }}>{t?.name}’s roster — green outline = counts toward the {C.fmtPts(r.total)} total</div>
+                          <RosterGrid state={state} standings={standings} teamId={r.teamId} games={games} own={mine} />
+                        </div>
+                      </td>
+                    </tr>
+                  )}
+                  </React.Fragment>
                 );
               })}
             </tbody>
@@ -248,34 +263,45 @@ function Standings({ state, standings, order, me, games }) {
 }
 
 // ---------------- My team ----------------
-function MyTeam({ state, standings, me, games }) {
-  const st = standings.find(s => s.teamId === me.id);
-  const roster = C.currentRoster(state, me.id);
-  const rounds = state.config.rounds;
-  const label = (rid) => rounds.find(r => r.id === rid)?.label || rid;
+// One team's roster as cards: each player's best game (the number that counts), every game he has played for
+// this team, and a green outline on the 8 players whose score is part of the team total. Used on My Team and
+// when you expand a team in the Standings.
+function RosterGrid({ state, standings, teamId, games, own }) {
+  const st = standings.find(s => s.teamId === teamId);
+  const roster = C.currentRoster(state, teamId);
+  const label = (rid) => state.config.rounds.find(r => r.id === rid)?.label || rid;
   const counted = new Set(C.POSITIONS.flatMap(p => (st?.slots[p] || []).map(s => s.playerId)));
   const elim = C.eliminations(state, games);
   return (
+    <>
+      {roster.length === 0 && <div style={{ color: T.muted }}>{own ? 'Your' : 'This'} roster hasn’t been entered yet.</div>}
+      <div className="grid gap-2 sm:grid-cols-2">
+        {C.POSITIONS.flatMap(pos => roster.filter(p => p.pos === pos)).map(p => {
+          const per = st?.per[p.id];
+          const best = per ? Math.max(...per.games.map(g => g.pts)) : null;
+          return (
+            <div key={p.id} style={{ background: T.panel2, border: `1px solid ${counted.has(p.id) ? T.green : T.line}`, borderRadius: 10, padding: '10px 12px' }}>
+              <div className="flex items-center justify-between"><span><PosTag pos={p.pos} /> <b>{p.name}</b> <span style={{ color: T.muted, fontSize: 12 }}>{p.team}</span></span>
+                <span style={{ fontWeight: 900, fontSize: 18, color: counted.has(p.id) ? T.green : T.muted }}>{best == null ? '–' : C.fmtPts(best)}</span></div>
+              <div style={{ color: T.muted, fontSize: 12, marginTop: 4 }}>
+                {per ? per.games.map(g => `${label(g.round)}: ${C.fmtPts(g.pts)}`).join('  ·  ') : `Hasn’t played yet while on ${own ? 'your' : 'this'} roster`}
+              </div>
+              {elim[C.fixAbbr(p.team)] && <div style={{ color: '#E0787A', fontSize: 11, marginTop: 2 }}>✗ {p.team} was eliminated after {label(elim[C.fixAbbr(p.team)])} — later games are ignored.{own ? ' Swap this player on waivers.' : ''}</div>}
+              {counted.has(p.id) && <div style={{ color: T.green, fontSize: 11, marginTop: 2 }}>✓ counting toward {own ? 'your' : 'the'} total (best game)</div>}
+            </div>
+          );
+        })}
+      </div>
+    </>
+  );
+}
+
+function MyTeam({ state, standings, me, games }) {
+  const st = standings.find(s => s.teamId === me.id);
+  return (
     <div className="space-y-3">
       <Panel title={me.name} sub={`Team total ${C.fmtPts(st?.total || 0)} · ${st?.played || 0} of 8 spots have scored`}>
-        {roster.length === 0 && <div style={{ color: T.muted }}>Your roster hasn’t been entered yet.</div>}
-        <div className="grid gap-2 sm:grid-cols-2">
-          {C.POSITIONS.flatMap(pos => roster.filter(p => p.pos === pos)).map(p => {
-            const per = st?.per[p.id];
-            const best = per ? Math.max(...per.games.map(g => g.pts)) : null;
-            return (
-              <div key={p.id} style={{ background: T.panel2, border: `1px solid ${counted.has(p.id) ? T.green : T.line}`, borderRadius: 10, padding: '10px 12px' }}>
-                <div className="flex items-center justify-between"><span><PosTag pos={p.pos} /> <b>{p.name}</b> <span style={{ color: T.muted, fontSize: 12 }}>{p.team}</span></span>
-                  <span style={{ fontWeight: 900, fontSize: 18, color: counted.has(p.id) ? T.green : T.muted }}>{best == null ? '–' : C.fmtPts(best)}</span></div>
-                <div style={{ color: T.muted, fontSize: 12, marginTop: 4 }}>
-                  {per ? per.games.map(g => `${label(g.round)}: ${C.fmtPts(g.pts)}`).join('  ·  ') : 'Hasn’t played yet while on your roster'}
-                </div>
-                {elim[C.fixAbbr(p.team)] && <div style={{ color: '#E0787A', fontSize: 11, marginTop: 2 }}>✗ {p.team} was eliminated after {label(elim[C.fixAbbr(p.team)])} — later games are ignored. Swap this player on waivers.</div>}
-                {counted.has(p.id) && <div style={{ color: T.green, fontSize: 11, marginTop: 2 }}>✓ counting toward your total (best game)</div>}
-              </div>
-            );
-          })}
-        </div>
+        <RosterGrid state={state} standings={standings} teamId={me.id} games={games} own />
       </Panel>
     </div>
   );
@@ -340,13 +366,16 @@ function Waivers({ state, games, order, me, asTeam, busy }) {
                       <span className="flex gap-1">
                         <Btn small kind="ghost" disabled={i === 0} onClick={() => setAdds(a => { const n = [...a]; [n[i - 1], n[i]] = [n[i], n[i - 1]]; return n; })}>↑</Btn>
                         <Btn small kind="ghost" disabled={i === adds.length - 1} onClick={() => setAdds(a => { const n = [...a]; [n[i + 1], n[i]] = [n[i], n[i + 1]]; return n; })}>↓</Btn>
-                        <Btn small kind="red" onClick={() => setAdds(a => a.filter(x => x.id !== p.id))}>✕</Btn>
+                        <Btn small kind="red" onClick={() => { if (adds.length <= 1) setDropId(''); setAdds(a => a.filter(x => x.id !== p.id)); }}>✕</Btn>
                       </span>
                     </div>
                   ))}
                 </div>
                 <PlayerPicker pool={players} pos={drop.pos} exclude={new Set([...owned, ...adds.map(p => p.id)])} value={null} onPick={(p) => { if (p) setAdds(a => (a.some(x => x.id === p.id) ? a : [...a, p])); }} placeholder={`2 · Search for a ${C.POS_LABEL[drop.pos]} to add to your list…`} />
-                <Btn disabled={!adds.length || busy} onClick={async () => { const ok = await asTeam('addClaims', { adds, dropId: drop.id }, adds.length === 1 ? 'Claim added to your queue.' : `${adds.length} choices added to your queue.`); if (ok) setAdds([]); }}>{adds.length > 1 ? `Queue these ${adds.length} choices` : 'Add claim'}</Btn>
+                <div className="flex gap-2">
+                <Btn disabled={!adds.length || busy} onClick={async () => { const ok = await asTeam('addClaims', { adds, dropId: drop.id }, adds.length === 1 ? 'Claim added to your queue.' : `${adds.length} choices added to your queue.`); if (ok) { setAdds([]); setDropId(''); } }}>{adds.length > 1 ? `Queue these ${adds.length} choices` : 'Add claim'}</Btn>
+                  <Btn kind="ghost" disabled={busy} onClick={() => { setAdds([]); setDropId(''); }}>Cancel</Btn>
+                </div>
               </>
             )}
           </div>

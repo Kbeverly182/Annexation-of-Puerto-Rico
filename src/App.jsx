@@ -9,6 +9,7 @@ import PlayerProps from './pages/PlayerProps';
 import PoultryBowl from './pages/PoultryBowl';
 import JonesLanding from './pages/JonesLanding';
 import JonesLeague from './pages/JonesLeague';
+import Boxes from './pages/Boxes';
 
 export default function App() {
   return (
@@ -25,6 +26,7 @@ export default function App() {
         <Route path="/jones" element={<JonesLanding />} />
         <Route path="/jones/league" element={<JonesLeague />} />
         <Route path="/jones/beta" element={<JonesLeague beta />} />
+        <Route path="/christmas" element={<Boxes />} />
       </Routes>
     </HashRouter>
   );

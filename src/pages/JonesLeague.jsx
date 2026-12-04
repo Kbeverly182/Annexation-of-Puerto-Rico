@@ -333,6 +333,8 @@ function Live({ state, games, me, pool, reload, syncInfo, flash }) {
         <div style={{ fontSize: 12, color: syncInfo && syncInfo.ok === false ? T.red : T.muted }}>
           Last checked ESPN: {agoTxt}{syncInfo && syncInfo.ok === false ? ` — problem: ${syncInfo.error}` : ''}{syncInfo && syncInfo.emptyStats ? ` · ${syncInfo.emptyStats} game(s) had no player stats yet` : ''}
         </div>
+        {syncInfo?.rounds && <div style={{ fontSize: 11, color: T.muted, marginTop: 4 }}>ESPN games found: {syncInfo.rounds.map(r => `${r.id} ${r.events ?? 0}${r.error ? ` (${r.error})` : ''}${r.dayError ? ` (${r.dayError})` : ''}`).join(' · ')}</div>}
+        {gl.length === 0 && <div style={{ fontSize: 12, color: T.gold, marginTop: 6 }}>No games have been loaded from ESPN yet. Tap “Refresh now”; if this stays empty, screenshot this box and send it to Kenny’s Claude.</div>}
       </Panel>
       {live.length > 0 && <Panel title="Live now"><div className="space-y-2">{live.map(card)}</div></Panel>}
       {live.length === 0 && <Panel title="Live now"><div style={{ color: T.muted, fontSize: 13 }}>No games in progress right now.</div></Panel>}

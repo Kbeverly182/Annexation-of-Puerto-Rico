@@ -57,29 +57,50 @@ const HEADERS = {
   Origin: 'https://www.espn.com',
 };
 
+const mapEvents = (json, roundId) => (json.events || []).map(ev => {
+  const comp = ev.competitions?.[0];
+  const home = comp?.competitors?.find(c => c.homeAway === 'home');
+  const away = comp?.competitors?.find(c => c.homeAway === 'away');
+  return {
+    id: String(ev.id),
+    round: roundId,
+    kickoff: ev.date,
+    state: comp?.status?.type?.state || ev.status?.type?.state || 'pre', // 'pre' | 'in' | 'post'
+    completed: !!comp?.status?.type?.completed,
+    home: fixAbbr(home?.team?.abbreviation),
+    away: fixAbbr(away?.team?.abbreviation),
+    homeScore: home?.score != null ? Number(home.score) : null,
+    awayScore: away?.score != null ? Number(away.score) : null,
+    detail: comp?.status?.type?.shortDetail || ev.status?.type?.shortDetail || '', // e.g. "Q2 5:00", "Halftime", "Final"
+    period: comp?.status?.period || ev.status?.period || 0,
+  };
+});
+
+async function getBoard(dates) {
+  const r = await fetch(`https://site.api.espn.com/apis/site/v2/sports/football/nfl/scoreboard?limit=100&dates=${dates}`, { headers: HEADERS });
+  if (!r.ok) throw new Error(`HTTP ${r.status}`);
+  return r.json();
+}
+const ymdAdd = (ymd, n) => { const d = new Date(Date.UTC(+ymd.slice(0, 4), +ymd.slice(4, 6) - 1, +ymd.slice(6, 8) + n)); return d.toISOString().slice(0, 10).replace(/-/g, ''); };
+
+// Returns { events, diag }. Tries the whole date range first; if ESPN answers with nothing (or an error) it asks day by day,
+// since ESPN is happiest with single-day requests. `diag` is what the Live tab shows so a problem can be spotted quickly.
 async function fetchScoreboard(round) {
-  const url = `https://site.api.espn.com/apis/site/v2/sports/football/nfl/scoreboard?limit=100&dates=${round.start}-${round.end}`;
-  const r = await fetch(url, { headers: HEADERS });
-  if (!r.ok) throw new Error(`scoreboard ${round.id}: ${r.status}`);
-  const json = await r.json();
-  return (json.events || []).map(ev => {
-    const comp = ev.competitions?.[0];
-    const home = comp?.competitors?.find(c => c.homeAway === 'home');
-    const away = comp?.competitors?.find(c => c.homeAway === 'away');
-    return {
-      id: String(ev.id),
-      round: round.id,
-      kickoff: ev.date,
-      state: comp?.status?.type?.state || ev.status?.type?.state || 'pre', // 'pre' | 'in' | 'post'
-      completed: !!comp?.status?.type?.completed,
-      home: fixAbbr(home?.team?.abbreviation),
-      away: fixAbbr(away?.team?.abbreviation),
-      homeScore: home?.score != null ? Number(home.score) : null,
-      awayScore: away?.score != null ? Number(away.score) : null,
-      detail: comp?.status?.type?.shortDetail || ev.status?.type?.shortDetail || '', // e.g. "Q2 5:00", "Halftime", "Final"
-      period: comp?.status?.period || ev.status?.period || 0,
-    };
-  });
+  const diag = { id: round.id, range: `${round.start}-${round.end}` };
+  try {
+    const json = await getBoard(`${round.start}-${round.end}`);
+    const ev = mapEvents(json, round.id);
+    diag.events = ev.length;
+    if (ev.length) return { events: ev, diag };
+  } catch (e) { diag.error = String((e && e.message) || e).slice(0, 80); }
+  const seen = new Map();
+  let day = round.start, guard = 0;
+  while (day <= round.end && guard++ < 10) {
+    try { mapEvents(await getBoard(day), round.id).forEach(e => seen.set(e.id, e)); } catch (e) { diag.dayError = String((e && e.message) || e).slice(0, 80); }
+    day = ymdAdd(day, 1);
+  }
+  diag.events = seen.size; diag.byDay = true;
+  return { events: [...seen.values()], diag };
 }
 
 // Successful 2-point conversions: ESPN doesn't put these in the box score, so we read the play-by-play.
@@ -139,9 +160,10 @@ export async function syncOne(pool) {
 
     const prev = (await kv.get(K.games)) || {};
     const next = { ...prev };
-    const boards = await Promise.all(rounds.map(r => fetchScoreboard(r).catch(() => null)));
+    const boards = await Promise.all(rounds.map(r => fetchScoreboard(r).catch((e) => ({ events: [], diag: { id: r.id, error: String((e && e.message) || e).slice(0, 80) } }))));
+    const diags = boards.map(b => b.diag);
     const needStats = [];
-    for (const events of boards) {
+    for (const { events } of boards) {
       for (const ev of events || []) {
         const old = prev[ev.id] || {};
         next[ev.id] = { ...old, ...ev };
@@ -163,7 +185,7 @@ export async function syncOne(pool) {
       }));
     }
     const strip = (o) => JSON.stringify(o);
-    const info = { ts: Date.now(), ok: true, games: Object.keys(next).length, fetchedStats, emptyStats, ms: Date.now() - startedAt };
+    const info = { ts: Date.now(), ok: true, games: Object.keys(next).length, fetchedStats, emptyStats, rounds: diags, ms: Date.now() - startedAt };
     await kv.set(K.syncInfo, info).catch(() => {});
     if (strip(prev) === strip(next)) return { ok: true, updated: false, note: 'no changes', games: Object.keys(next).length };
     await kv.set(K.games, next);

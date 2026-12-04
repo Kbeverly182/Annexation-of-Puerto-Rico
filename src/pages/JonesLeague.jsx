@@ -8,7 +8,7 @@ import { Panel, Btn, inputStyle, PosTag, PlayerPicker } from '../components/Jone
 import JonesAdmin from '../components/JonesAdmin';
 
 // The Jones League — fantasy playoff league. Route /jones/league (real) and /jones/beta (test league).
-const TABS = [['standings', '🏆 Standings'], ['team', '🏈 My Team'], ['waivers', '📝 Waivers'], ['trades', '🔁 Trades'], ['bait', '🪧 Trade Bait'], ['activity', '📣 Activity'], ['rules', '📖 Rules']];
+const TABS = [['standings', '🏆 Standings'], ['live', '📺 Live'], ['team', '🏈 My Team'], ['waivers', '📝 Waivers'], ['trades', '🔁 Trades'], ['bait', '🪧 Trade Bait'], ['activity', '📣 Activity'], ['rules', '📖 Rules']];
 
 function useIdentity(pool) {
   const key = `jones-id-${pool}`;
@@ -19,7 +19,7 @@ function useIdentity(pool) {
 
 export default function JonesLeague({ beta }) {
   const pool = beta ? 'beta' : 'live';
-  const { data, error, reload } = useLeague(pool);
+  const { data, error, reload, syncInfo } = useLeague(pool);
   const [tab, setTab] = useState('standings');
   const [tradePrefill, setTradePrefill] = useState(null); // set by "Make an offer" on the trade block
   const [identity, setIdentity] = useIdentity(pool);
@@ -84,6 +84,7 @@ export default function JonesLeague({ beta }) {
       )}
 
       {tab === 'standings' && <Standings state={state} standings={standings} order={order} me={me} games={games} />}
+      {tab === 'live' && <Live state={state} games={games} me={me} pool={pool} reload={reload} syncInfo={syncInfo} flash={flash} />}
       {tab === 'team' && (me ? <MyTeam state={state} standings={standings} me={me} games={games} /> : <TeamLogin state={state} onLogin={setIdentity} flash={flash} pool={pool} />)}
       {tab === 'waivers' && (me ? <Waivers state={state} games={games} order={order} me={me} asTeam={asTeam} busy={busy} /> : <TeamLogin state={state} onLogin={setIdentity} flash={flash} pool={pool} />)}
       {tab === 'trades' && (me ? <Trades state={state} games={games} me={me} asTeam={asTeam} busy={busy} prefill={tradePrefill} clearPrefill={() => setTradePrefill(null)} /> : <TeamLogin state={state} onLogin={setIdentity} flash={flash} pool={pool} />)}
@@ -263,6 +264,84 @@ function Standings({ state, standings, order, me, games }) {
 }
 
 // ---------------- My team ----------------
+// ---------------- Live scoring ----------------
+// Games with their score and clock, and under each started game every fantasy player in the league who was on a roster at
+// kickoff, with his points so far in that game and the team that owns him. Scores refresh by themselves while a game is on.
+function Live({ state, games, me, pool, reload, syncInfo, flash }) {
+  const [busy, setBusy] = useState(false);
+  const [open, setOpen] = useState({});
+  const [now, setNow] = useState(Date.now());
+  useEffect(() => { const t = setInterval(() => setNow(Date.now()), 15000); return () => clearInterval(t); }, []);
+  const allowed = C.allowedTeams(state);
+  const gl = Object.values(games).filter(g => !allowed || allowed.includes(g.home) || allowed.includes(g.away));
+  const ko = (g) => Date.parse(g.kickoff) || 0;
+  const live = gl.filter(g => g.state === 'in').sort((a, b) => ko(a) - ko(b));
+  const upcoming = gl.filter(g => g.state === 'pre' && ko(g) - now < 3 * 864e5).sort((a, b) => ko(a) - ko(b));
+  const done = gl.filter(g => g.state === 'post').sort((a, b) => ko(b) - ko(a)).slice(0, 8);
+  const nm = (id) => state.teams.find(t => t.id === id)?.name || '?';
+  const refresh = async () => {
+    setBusy(true);
+    try {
+      const r = await fetch(`/api/sync-jones?manual=1&pool=${pool}`);
+      const j = await r.json().catch(() => ({}));
+      await reload();
+      flash(j.throttled ? 'Just checked a moment ago — try again in a few seconds.' : (r.ok ? 'Scores refreshed.' : `Couldn’t reach ESPN: ${j.error || r.status}`), r.ok);
+    } catch (e) { flash(String(e.message || e), false); } finally { setBusy(false); }
+  };
+  const players = (g) => {
+    const rows = [];
+    for (const t of state.teams) {
+      for (const p of C.rosterAt(state, t.id, ko(g))) {
+        if (g.pts && Object.prototype.hasOwnProperty.call(g.pts, p.id)) rows.push({ team: t, p, pts: g.pts[p.id] });
+      }
+    }
+    return rows.sort((a, b) => b.pts - a.pts);
+  };
+  const card = (g) => {
+    const started = g.state !== 'pre';
+    const rows = started ? players(g) : [];
+    const isOpen = open[g.id] ?? (g.state === 'in');
+    const myRows = me ? rows.filter(r => r.team.id === me.id) : [];
+    return (
+      <div key={g.id} style={{ background: T.panel2, border: `1px solid ${g.state === 'in' ? T.green : T.line}`, borderRadius: 10, padding: '10px 12px' }}>
+        <button onClick={() => setOpen(o => ({ ...o, [g.id]: !isOpen }))} style={{ width: '100%', textAlign: 'left', color: T.cream, background: 'transparent', border: 'none', padding: 0 }}>
+          <div className="flex items-center justify-between gap-2">
+            <b style={{ fontSize: 15 }}>{g.away} {started ? (g.awayScore ?? 0) : ''} <span style={{ color: T.muted }}>@</span> {g.home} {started ? (g.homeScore ?? 0) : ''}</b>
+            <span style={{ fontSize: 12, color: g.state === 'in' ? T.green : T.muted, fontWeight: 800 }}>{g.state === 'in' ? `● ${g.detail || 'LIVE'}` : g.state === 'post' ? 'Final' : fmtKick(g.kickoff)}</span>
+          </div>
+          {started && <div style={{ color: T.muted, fontSize: 12, marginTop: 2 }}>{rows.length ? `${rows.length} league players scoring${myRows.length ? ` · ${myRows.length} of yours` : ''}` : 'Waiting on player stats…'} <span style={{ color: T.gold }}>{isOpen ? '▲' : '▼'}</span></div>}
+        </button>
+        {started && isOpen && rows.length > 0 && (
+          <div className="mt-2" style={{ fontSize: 13 }}>
+            {rows.map(r => (
+              <div key={r.team.id + r.p.id} className="flex justify-between gap-2" style={{ borderTop: `1px solid ${T.line}`, padding: '4px 0', background: me && r.team.id === me.id ? 'rgba(242,177,56,0.10)' : 'transparent' }}>
+                <span><PosTag pos={r.p.pos} /> <b>{r.p.name}</b> <span style={{ color: T.muted, fontSize: 11 }}>{r.team.name}</span></span>
+                <b style={{ color: T.gold }}>{C.fmtPts(r.pts)}</b>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+    );
+  };
+  const ago = syncInfo?.ts ? Math.max(0, Math.round((now - syncInfo.ts) / 1000)) : null;
+  const agoTxt = ago == null ? 'not checked yet' : ago < 90 ? `${ago}s ago` : ago < 5400 ? `${Math.round(ago / 60)} min ago` : fmtWhen(syncInfo.ts);
+  return (
+    <div className="space-y-3">
+      <Panel title="Live scoring" sub="Scores update on their own about every 30 seconds while a game is on (as long as someone has this page open). Standings and My Team move with them."
+        right={<Btn small disabled={busy} onClick={refresh}>{busy ? 'Checking…' : '↻ Refresh now'}</Btn>}>
+        <div style={{ fontSize: 12, color: syncInfo && syncInfo.ok === false ? T.red : T.muted }}>
+          Last checked ESPN: {agoTxt}{syncInfo && syncInfo.ok === false ? ` — problem: ${syncInfo.error}` : ''}{syncInfo && syncInfo.emptyStats ? ` · ${syncInfo.emptyStats} game(s) had no player stats yet` : ''}
+        </div>
+      </Panel>
+      {live.length > 0 && <Panel title="Live now"><div className="space-y-2">{live.map(card)}</div></Panel>}
+      {live.length === 0 && <Panel title="Live now"><div style={{ color: T.muted, fontSize: 13 }}>No games in progress right now.</div></Panel>}
+      {upcoming.length > 0 && <Panel title="Coming up"><div className="space-y-2">{upcoming.map(card)}</div></Panel>}
+      {done.length > 0 && <Panel title="Recent finals"><div className="space-y-2">{done.map(card)}</div></Panel>}
+    </div>
+  );
+}
+
 // One team's roster as cards: each player's best game (the number that counts), every game he has played for
 // this team, and a green outline on the 8 players whose score is part of the team total. Used on My Team and
 // when you expand a team in the Standings.

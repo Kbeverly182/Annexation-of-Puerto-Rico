@@ -16,7 +16,33 @@ export const jonesKeys = (pool) => ({
   games: `jones:${pool}:games`,
   rev: `jones:${pool}:rev`,
   lock: `jones:${pool}:lock`,
+  syncInfo: `jones:${pool}:syncInfo`,
 });
+
+const etDay = (ms) => new Date(ms).toLocaleDateString('en-CA', { timeZone: 'America/New_York' }).replace(/-/g, '');
+
+// "Lazy" live sync: no cron needed while people have the page open. Called from the page's quiet 30-second poll.
+// While a game is on (or just finished and its stats aren't saved yet) it checks ESPN at most every 30 s; on other days of
+// a round it checks at most every 5 minutes so new games are discovered.
+export async function lazySync(pool) {
+  try {
+    const K = jonesKeys(pool);
+    const [state, games] = await Promise.all([kv.get(K.state), kv.get(K.games)]);
+    const rounds = state?.config?.rounds || [];
+    if (!rounds.length) return;
+    const now = Date.now();
+    const live = Object.values(games || {}).some(g => {
+      const ko = Date.parse(g.kickoff) || 0;
+      return g.state === 'in' || (g.state === 'post' && !g.final) || (g.state === 'pre' && now >= ko - 20 * 60e3 && now <= ko + 5 * 3600e3);
+    });
+    const today = etDay(now);
+    const roundActive = rounds.some(r => today >= String(r.start) && today <= String(r.end));
+    if (!live && !roundActive) return;
+    const got = await kv.set(`jones-lazy:${pool}`, '1', { nx: true, ex: live ? 30 : 300 });
+    if (!got) return;
+    await syncOne(pool);
+  } catch (e) { /* the page just shows the last saved scores */ }
+}
 
 const TEAM_IDS = {
   ARI: 22, ATL: 1, BAL: 33, BUF: 2, CAR: 29, CHI: 3, CIN: 4, CLE: 5,
@@ -50,6 +76,8 @@ async function fetchScoreboard(round) {
       away: fixAbbr(away?.team?.abbreviation),
       homeScore: home?.score != null ? Number(home.score) : null,
       awayScore: away?.score != null ? Number(away.score) : null,
+      detail: comp?.status?.type?.shortDetail || ev.status?.type?.shortDetail || '', // e.g. "Q2 5:00", "Halftime", "Final"
+      period: comp?.status?.period || ev.status?.period || 0,
     };
   });
 }
@@ -101,6 +129,8 @@ async function namesForTeams(abbrs) {
 }
 
 export async function syncOne(pool) {
+  const startedAt = Date.now();
+  let fetchedStats = 0, emptyStats = 0;
   try {
     const K = jonesKeys(pool);
     const state = C_migrate(await kv.get(K.state));
@@ -122,8 +152,9 @@ export async function syncOne(pool) {
     for (let i = 0; i < needStats.length; i += 4) {
       await Promise.all(needStats.slice(i, i + 4).map(async (id) => {
         const g = next[id];
+        fetchedStats++;
         const gs = await fetchGameStats(id);
-        if (!gs || (!gs.players?.length && !gs.scores?.length)) return;
+        if (!gs || (!gs.players?.length && !gs.scores?.length)) { emptyStats++; return; }
         const twoPt = await fetchTwoPointers(id);
         let nameById = {};
         if ((gs.fieldGoals || []).some(f => !f.playerId)) nameById = await namesForTeams([g.home, g.away].filter(Boolean));
@@ -132,11 +163,14 @@ export async function syncOne(pool) {
       }));
     }
     const strip = (o) => JSON.stringify(o);
+    const info = { ts: Date.now(), ok: true, games: Object.keys(next).length, fetchedStats, emptyStats, ms: Date.now() - startedAt };
+    await kv.set(K.syncInfo, info).catch(() => {});
     if (strip(prev) === strip(next)) return { ok: true, updated: false, note: 'no changes', games: Object.keys(next).length };
     await kv.set(K.games, next);
     await kv.set(K.rev, Date.now().toString(36));
     return { ok: true, updated: true, games: Object.keys(next).length, fetchedStats: needStats.length, syncedAt: new Date().toISOString() };
   } catch (e) {
+    try { await kv.set(jonesKeys(pool).syncInfo, { ts: Date.now(), ok: false, error: String((e && e.message) || e).slice(0, 200), fetchedStats, emptyStats }); } catch (e2) { /* best effort */ }
     return { ok: false, error: String((e && e.message) || e) };
   }
 }

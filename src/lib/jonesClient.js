@@ -15,6 +15,7 @@ export async function jPost(pool, body) {
 export function useLeague(pool) {
   const [data, setData] = useState(null);
   const [error, setError] = useState(null);
+  const [syncInfo, setSyncInfo] = useState(null); // when the server last checked ESPN
   const rev = useRef(null);
   const load = useCallback(async () => {
     try {
@@ -22,6 +23,7 @@ export function useLeague(pool) {
       if (!r.ok) throw new Error(`Could not load the league (${r.status}).`);
       const j = await r.json();
       rev.current = j.rev;
+      setSyncInfo(j.syncInfo || null);
       setData(j);
       setError(null);
     } catch (e) { setError(String(e.message || e)); }
@@ -34,12 +36,13 @@ export function useLeague(pool) {
         const r = await fetch(`/api/jones?pool=${pool}&rev=1`);
         if (!r.ok) return;
         const j = await r.json();
+        if (j.syncInfo) setSyncInfo(j.syncInfo);
         if (j.rev !== rev.current) load();
       } catch (e) { /* try again next tick */ }
     }, 30000);
     return () => clearInterval(t);
   }, [pool, load]);
-  return { data, error, reload: load };
+  return { data, error, reload: load, syncInfo };
 }
 
 // Every NFL player a manager might want (from ESPN, same source the other pools use) + all 32 D/STs.

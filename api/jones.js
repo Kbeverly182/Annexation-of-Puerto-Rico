@@ -1,7 +1,7 @@
 import { kv } from '@vercel/kv';
 import crypto from 'node:crypto';
 import * as C from '../src/lib/jonesCore.js';
-import { jonesKeys, withLock, syncOne } from './sync-jones.js';
+import { jonesKeys, withLock, syncOne, lazySync } from './sync-jones.js';
 
 // The Jones League API. One endpoint:
 //   GET  /api/jones?pool=live|beta            -> { state (PINs stripped), games, rev }
@@ -330,13 +330,16 @@ export default async function handler(req, res) {
       const pool = poolOf(req.query?.pool);
       const K = jonesKeys(pool);
       if (req.query?.rev) {
+        await lazySync(pool); // refresh live scores if a game is on
         const rev = await kv.get(K.rev);
-        return res.status(200).json({ rev: rev == null ? null : String(rev) });
+        const syncInfo = await kv.get(K.syncInfo);
+        return res.status(200).json({ rev: rev == null ? null : String(rev), syncInfo: syncInfo || null });
       }
       const rev = await kv.get(K.rev);
       const state = C.migrateState((await kv.get(K.state)) || C.initialState(pool));
       const games = (await kv.get(K.games)) || {};
-      return res.status(200).json({ state: C.sanitizeState(state), games, rev: rev == null ? null : String(rev), serverNow: Date.now() });
+      const syncInfo = await kv.get(K.syncInfo);
+      return res.status(200).json({ state: C.sanitizeState(state), games, rev: rev == null ? null : String(rev), syncInfo: syncInfo || null, serverNow: Date.now() });
     }
     if (req.method !== 'POST') { res.setHeader('Allow', ['GET', 'POST']); return res.status(405).end('Method Not Allowed'); }
 

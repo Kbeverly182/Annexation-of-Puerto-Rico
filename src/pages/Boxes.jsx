@@ -93,6 +93,7 @@ export default function Boxes({ beta = false }) {
   useEffect(() => { const old = document.title; document.title = beta ? 'Christmas Day Box Pools (Beta Test)' : 'Christmas Day Box Pools'; return () => { document.title = old; }; }, [beta]);
   const [toast, setToast] = useState(null);
   const [busy, setBusy] = useState(false);
+  const [addingAnother, setAddingAnother] = useState(false); // logged-in person adding one more entry
   const [assignTo, setAssignTo] = useState(''); // admin: click a square to give it to this entry
   const { isAdmin, adminHash, prompt: adminPrompt, setPrompt: setAdminPrompt, openPrompt, submitPrompt, exitAdmin } = useAdminMode();
 
@@ -165,8 +166,8 @@ export default function Boxes({ beta = false }) {
       {(tab === 'grids' || (tab === 'admin' && isAdmin)) && (
         <div className="space-y-3">
           {gl.length === 0 && <Panel title="No games picked yet" sub="This practice pool needs its games. The admin picks them in the Admin tab (Practice games)." />}
-          {tab === 'grids' && !entry && <JoinPanel state={state} flash={flash} setMe={setMe} reload={reload} pool={pool} />}
-          {tab === 'grids' && entry && <MePanel state={state} entry={entry} mine={mine} open={open} onLogout={() => setMe(null)} />}
+          {tab === 'grids' && (!entry || addingAnother) && <JoinPanel state={state} flash={flash} setMe={setMe} reload={reload} pool={pool} another={!!entry} onDone={() => setAddingAnother(false)} />}
+          {tab === 'grids' && entry && <MePanel state={state} entry={entry} mine={mine} open={open} onLogout={() => setMe(null)} onAddAnother={() => setAddingAnother(a => !a)} adding={addingAnother} />}
           {gl.length > 0 && <GameTabs games={gl} states={games} gid={gid} setGid={setGameId} />}
           {gl.length > 0 && <GamePanel state={state} games={games} game={gl.find(g => g.id === gid) || gl[0]} me={entry} onCell={onCell} adminAssign={tab === 'admin' && isAdmin ? assignTo : null} />}
           {tab === 'admin' && isAdmin && <AdminPanel state={state} games={games} adminHash={adminHash} run={run} busy={busy} assignTo={assignTo} setAssignTo={setAssignTo} flash={flash} beta={beta} />}
@@ -199,7 +200,7 @@ function Shell({ children, right, beta, kicker, subtitle }) {
   );
 }
 
-function JoinPanel({ state, flash, setMe, reload, pool }) {
+function JoinPanel({ state, flash, setMe, reload, pool, another, onDone }) {
   const [mode, setMode] = useState('join');
   const [f, setF] = useState({ name: '', pin: '' });
   const [busy, setBusy] = useState(false);
@@ -209,12 +210,13 @@ function JoinPanel({ state, flash, setMe, reload, pool }) {
     try {
       const r = await api({ action: mode === 'join' ? 'join' : 'login', name: f.name, pin: f.pin }, pool);
       setMe({ entryId: r.entryId, pin: f.pin, name: f.name.trim() });
+      if (onDone) onDone();
       await reload();
       flash(mode === 'join' ? 'You’re in! Now tap squares below. Remember your PIN.' : r.newPin ? 'PIN saved — remember it!' : 'Welcome back.');
     } catch (e) { flash(String(e.message || e), false); } finally { setBusy(false); }
   };
   return (
-    <Panel title={canJoin ? 'Get in the pools' : 'Log in'} sub={canJoin ? `One entry — ${B.money(state.config.entryFee)} — covers all three games. Pick a PIN (4–8 digits) to protect your squares.` : 'Entries are closed. Log in to see your squares.'}>
+    <Panel title={another ? 'Add another entry' : canJoin ? 'Get in the pools' : 'Log in'} sub={another ? `Each entry is ${B.money(state.config.entryFee)} and has its own name and PIN — use a different name (like “Kenny 2”) or a friend’s name. You’ll be switched to the new entry when you add it.` : canJoin ? `One entry — ${B.money(state.config.entryFee)} — covers all three games. Pick a PIN (4–8 digits) to protect your squares.` : 'Entries are closed. Log in to see your squares.'}>
       <div className="flex gap-2 mb-2">
         {canJoin && <Btn small kind={mode === 'join' ? 'gold' : 'ghost'} onClick={() => setMode('join')}>New entry</Btn>}
         <Btn small kind={mode === 'login' ? 'gold' : 'ghost'} onClick={() => setMode('login')}>I already entered</Btn>
@@ -228,13 +230,16 @@ function JoinPanel({ state, flash, setMe, reload, pool }) {
   );
 }
 
-function MePanel({ state, entry, mine, open, onLogout }) {
+function MePanel({ state, entry, mine, open, onLogout, onAddAnother, adding }) {
   const cap = B.squareCap(state);
   return (
     <Panel tone={T.gold}>
       <div className="flex items-center justify-between gap-2 flex-wrap">
         <div><b style={{ color: T.gold }}>{entry.name}</b> <span style={{ color: T.muted, fontSize: 12 }}>· {entry.paid ? '✅ paid' : '⏳ payment not marked yet'}</span></div>
-        <button className="underline" style={{ color: T.muted, fontSize: 12 }} onClick={onLogout}>not you?</button>
+        <span className="flex gap-3 items-center">
+          {state.config.joinOpen !== false && !state.config.locked && <button className="underline" style={{ color: T.gold, fontSize: 12 }} onClick={onAddAnother}>{adding ? 'cancel' : '➕ add another entry'}</button>}
+          <button className="underline" style={{ color: T.muted, fontSize: 12 }} onClick={onLogout}>not you?</button>
+        </span>
       </div>
       <div style={{ fontSize: 14, marginTop: 4 }}>
         {open ? <>You have <b>{mine.length}</b> square{mine.length === 1 ? '' : 's'}{cap ? ` (up to ${cap})` : ''}. Tap any open square to take it — you can take as many as you like. Tap one of yours to give it back.</> : <>Squares are locked. You have {mine.length}.</>}
@@ -388,6 +393,7 @@ function Rules({ state }) {
   const Item = ({ h, children }) => <div style={{ marginBottom: 10 }}><div style={{ color: T.gold, fontWeight: 800 }}>{h}</div><div style={{ fontSize: 14, color: T.cream }}>{children}</div></div>;
   return (
     <Panel title="How it works">
+      <Item h="Entries">There’s no limit on entries — buy as many as you like. Each entry has its own name, PIN and squares, and adds {B.money(c.perGamePerEntry)} to every game’s pot.</Item>
       <Item h="One entry, all three games">{B.money(c.entryFee)} gets you into all three box pools — {c.games.length ? c.games.map(g => `${g.label} (${g.when})`).join(', ') : 'three games'}. {B.money(c.fundraiserPerEntry)} of every entry goes to {c.fundraiserName}; the other {B.money(c.entryFee - c.fundraiserPerEntry)} goes to the pools — {B.money(c.perGamePerEntry)} per game.</Item>
       <Item h="Your squares">Pick as many squares as you like on the 10×10 grid — there is no limit per entry. Your entry fee is the same either way, and the pots are based on entries, not squares. You hold the same squares in all three games. Until picking closes you can give a square back and take a different one.</Item>
       <Item h="The numbers">The 0–9 numbers stay hidden while people pick. When picking closes, the commissioner locks the grid and the digits are drawn at random for the columns and the rows — one draw that is used for all three games — then revealed to everyone before the first kickoff. After that nobody can change anything. The home team is across the top and the away team is down the side.</Item>

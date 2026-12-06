@@ -126,7 +126,7 @@ const actions = {
     const name = String(body.name || '').trim().slice(0, 40);
     if (!name) bad('Enter your name.');
     if (!okPin(body.pin)) bad('PIN must be 4–8 digits.');
-    if (state.entries.some(e => norm(e.name) === norm(name))) bad('That name is already entered. Use “Log in” instead.');
+    if (state.entries.some(e => norm(e.name) === norm(name))) bad('That name is already entered. If it’s you, use “I already entered”. To add another entry, use a different name (like “Kenny 2”).');
     const e = { id: mkId(), name, paid: false, createdAt: Date.now() };
     e.pinHash = hashPin(e.id, String(body.pin));
     state.entries.push(e);

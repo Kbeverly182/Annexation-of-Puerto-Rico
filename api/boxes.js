@@ -13,14 +13,15 @@ export const config = { maxDuration: 30 };
 class HttpError extends Error { constructor(status, message) { super(message); this.status = status; } }
 const bad = (msg, status = 400) => { throw new HttpError(status, msg); };
 
-const P = B.POOL_KEY;
-const K = { state: `boxes:${P}:state`, games: `boxes:${P}:games`, rev: `boxes:${P}:rev`, lock: `boxes:${P}:lock`, syncAt: `boxes:${P}:syncAt`, syncLock: `boxes:${P}:syncLock` };
-const bump = () => kv.set(K.rev, Date.now().toString(36));
+// Two separate pools share this code: the real one ('live') and a practice one ('beta', /#/christmas/beta) with its own data.
+const poolOf = (v) => (v === 'beta' ? 'beta' : 'live');
+const keys = (pool) => { const P = pool === 'beta' ? `${B.POOL_KEY}beta` : B.POOL_KEY; return { state: `boxes:${P}:state`, games: `boxes:${P}:games`, rev: `boxes:${P}:rev`, lock: `boxes:${P}:lock`, syncAt: `boxes:${P}:syncAt`, syncLock: `boxes:${P}:syncLock` }; };
+const bump = (K) => kv.set(K.rev, Date.now().toString(36));
 const hashPin = (id, pin) => crypto.createHash('sha256').update(`boxes:${id}:${pin}`).digest('hex');
 const norm = (s) => String(s || '').toLowerCase().replace(/\s+/g, ' ').trim();
 const mkId = () => crypto.randomBytes(5).toString('hex');
 
-async function withLock(fn) {
+async function withLock(K, fn) {
   for (let i = 0; i < 20; i++) {
     const got = await kv.set(K.lock, '1', { nx: true, ex: 15 });
     if (got) { try { return await fn(); } finally { await kv.del(K.lock); } }
@@ -29,11 +30,12 @@ async function withLock(fn) {
   throw new Error('Busy — try again in a moment.');
 }
 
-async function loadState() {
-  const s = (await kv.get(K.state)) || B.initialState();
+async function loadState(pool) {
+  const K = keys(pool);
+  const s = (await kv.get(K.state)) || B.initialState(pool);
   // forward-compat: make sure all expected fields exist
-  const base = B.initialState();
-  s.config = { ...base.config, ...(s.config || {}), games: base.config.games };
+  const base = B.initialState(pool);
+  s.config = { ...base.config, ...(s.config || {}), games: pool === 'beta' ? (s.config?.games || []) : base.config.games };
   if (s.config.fundraiserName === 'the fundraiser') s.config.fundraiserName = 'Action Dave Foundation'; // old default
   if (!s.config.capV) { s.config.squaresPerEntry = 0; s.config.capV = 1; } // squares per entry is unlimited
   s.entries = s.entries || [];
@@ -60,7 +62,13 @@ const fixAbbr = (a) => FIX[a] || a;
 const HEADERS = { 'User-Agent': 'Mozilla/5.0 (grade-a-beef-pools)', Accept: 'application/json' };
 const etDate = (iso) => new Date(iso).toLocaleDateString('en-CA', { timeZone: 'America/New_York' }).replace(/-/g, '');
 
-export async function syncScores(state, force = false) {
+async function getBoard(date) {
+  const r = await fetch(`https://site.api.espn.com/apis/site/v2/sports/football/nfl/scoreboard?limit=100&dates=${date}`, { headers: HEADERS });
+  if (!r.ok) throw new Error(`ESPN ${r.status}`);
+  return r.json();
+}
+
+export async function syncScores(state, K, force = false) {
   const games = (await kv.get(K.games)) || {};
   const now = Date.now();
   const live = state.config.games.some(g => {
@@ -76,9 +84,7 @@ export async function syncScores(state, force = false) {
     const dates = [...new Set(state.config.games.map(g => etDate(g.kickoff)))];
     const events = [];
     for (const d of dates) {
-      const r = await fetch(`https://site.api.espn.com/apis/site/v2/sports/football/nfl/scoreboard?limit=100&dates=${d}`, { headers: HEADERS });
-      if (!r.ok) throw new Error(`ESPN ${r.status}`);
-      const j = await r.json();
+      const j = await getBoard(d);
       events.push(...(j.events || []));
     }
     let changed = false;
@@ -106,7 +112,7 @@ export async function syncScores(state, force = false) {
     }
     await kv.set(K.games, games);
     await kv.set(K.syncAt, String(now));
-    if (changed) await bump();
+    if (changed) await bump(K);
   } catch (e) {
     console.error('[api/boxes sync]', e && (e.message || e));
   } finally { await kv.del(K.syncLock); }
@@ -163,6 +169,7 @@ const actions = {
     if (p.squaresPerEntry != null) { const n = Math.floor(Number(p.squaresPerEntry)); if (!(n >= 0 && n <= 100)) bad('Squares per entry: 0 (unlimited) to 100.'); c.squaresPerEntry = n; }
     if (p.fundraiserName != null) c.fundraiserName = String(p.fundraiserName).trim().slice(0, 60) || 'Action Dave Foundation';
     if (p.joinOpen != null) c.joinOpen = !!p.joinOpen;
+    if (p.payInfo != null) c.payInfo = String(p.payInfo).trim().slice(0, 300);
     if (p.payoutPct != null) {
       const a = (p.payoutPct || []).map(Number);
       if (a.length !== 4 || a.some(x => !(x >= 0)) || Math.abs(a.reduce((s, x) => s + x, 0) - 100) > 0.001) bad('The four payout percentages must add up to 100.');
@@ -235,6 +242,41 @@ const actions = {
     state.config.revealed = true;
     return { state, data: { ok: true } };
   },
+  // ----- beta pool only: practice games -----
+  // Picks 3 random games from ESPN's schedule for a date (YYYYMMDD) so the practice pool can be played on any game day.
+  async adminPickGames({ state, body, pool, K }) {
+    await requireAdmin(body);
+    if (pool !== 'beta') bad('Only the beta pool can change its games.');
+    const date = String(body.date || '').replace(/-/g, '');
+    if (!/^\d{8}$/.test(date)) bad('Enter the game date as YYYYMMDD.');
+    let json;
+    try { json = await getBoard(date); } catch (e) { bad(`Could not reach ESPN (${(e && e.message) || e}). Try again in a minute.`, 502); }
+    const evs = (json.events || []).map(ev => {
+      const cs = ev.competitions?.[0]?.competitors || [];
+      const h = cs.find(c => c.homeAway === 'home'); const a = cs.find(c => c.homeAway === 'away');
+      if (!h || !a) return null;
+      const home = fixAbbr(h.team?.abbreviation); const away = fixAbbr(a.team?.abbreviation);
+      const homeName = h.team?.shortDisplayName || h.team?.name || home; const awayName = a.team?.shortDisplayName || a.team?.name || away;
+      const d = new Date(ev.date);
+      const when = `${d.toLocaleDateString('en-US', { timeZone: 'America/New_York', weekday: 'short', month: 'short', day: 'numeric' }).replace(',', '')} · ${d.toLocaleTimeString('en-US', { timeZone: 'America/New_York', hour: 'numeric', minute: '2-digit' })} ET`;
+      return { id: `${away}-${home}`.toLowerCase(), away, home, awayName, homeName, kickoff: ev.date, label: `${awayName} @ ${homeName}`, when };
+    }).filter(Boolean);
+    if (!evs.length) bad('ESPN has no games on that date.');
+    for (let i = evs.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [evs[i], evs[j]] = [evs[j], evs[i]]; }
+    const picks = evs.slice(0, 3).sort((x, y) => Date.parse(x.kickoff) - Date.parse(y.kickoff));
+    state.config.games = picks;
+    state.axes = null; state.config.locked = false; state.config.revealed = false;
+    await kv.set(K.games, {});
+    return { state, data: { ok: true, games: picks.map(g => g.label) } };
+  },
+  // Wipe the practice pool's entries, squares and numbers (keeps its games) so you can run another practice round.
+  async adminResetBeta({ state, body, pool, K }) {
+    await requireAdmin(body);
+    if (pool !== 'beta') bad('Only the beta pool can be reset.');
+    state.entries = []; state.squares = Array(100).fill(null); state.axes = null; state.config.locked = false; state.config.revealed = false; state.config.joinOpen = true;
+    await kv.set(K.games, {});
+    return { state, data: { ok: true } };
+  },
   async adminUnlock({ state, body }) {
     await requireAdmin(body);
     state.axes = null; state.config.locked = false; state.config.revealed = false;
@@ -243,52 +285,58 @@ const actions = {
 };
 
 // Safety net: if the first game has kicked off and nobody locked/drew the numbers, do it now so the games can be scored.
-async function ensureDrawn(state) {
+async function ensureDrawn(state, pool) {
+  const K = keys(pool);
   if (state.axes || Date.now() < B.firstKickoff(state)) return;
-  await withLock(async () => {
-    const s = await loadState();
+  await withLock(K, async () => {
+    const s = await loadState(pool);
     if (s.axes) { Object.assign(state, s); return; }
     s.axes = { rows: B.randomDigits(), cols: B.randomDigits() };
     s.config.locked = true; s.config.revealed = true;
-    await kv.set(K.state, s); await bump();
+    await kv.set(K.state, s); await bump(K);
     Object.assign(state, s);
   });
 }
 
 // score override, if ESPN misbehaves: body { gameId, state:'pre'|'in'|'post', period, away:[q1..q5], home:[q1..q5] }  (blank/undefined = not played)
-async function adminSetScore(body) {
+async function adminSetScore(body, pool) {
   await requireAdmin(body);
+  const K = keys(pool);
   const games = (await kv.get(K.games)) || {};
-  const g = (await loadState()).config.games.find(x => x.id === body.gameId);
+  const g = (await loadState(pool)).config.games.find(x => x.id === body.gameId);
   if (!g) bad('Unknown game.');
-  if (body.clear) { delete games[g.id]; await kv.set(K.games, games); await bump(); return { ok: true }; }
+  if (body.clear) { delete games[g.id]; await kv.set(K.games, games); await bump(K); return { ok: true }; }
   const side = (arr) => { const lines = (arr || []).map(Number).filter(n => Number.isFinite(n) && n >= 0).slice(0, 8); return { lines, score: lines.reduce((s, x) => s + x, 0) }; };
   const st = ['pre', 'in', 'post'].includes(body.state) ? body.state : 'in';
   games[g.id] = { state: st, status: '', period: Math.max(0, Math.min(8, Math.floor(Number(body.period) || 0))), clock: '', away: side(body.away), home: side(body.home), manual: true, updatedAt: Date.now() };
-  await kv.set(K.games, games); await bump();
+  await kv.set(K.games, games); await bump(K);
   return { ok: true };
 }
 
 export default async function handler(req, res) {
   try {
     if (req.method === 'GET') {
-      const state = await loadState();
-      await ensureDrawn(state);
-      const games = await syncScores(state, false);
+      const pool = poolOf(req.query?.pool);
+      const K = keys(pool);
+      const state = await loadState(pool);
+      await ensureDrawn(state, pool);
+      const games = await syncScores(state, K, false);
       const rev = await kv.get(K.rev);
       if (req.query?.rev) return res.status(200).json({ rev: rev == null ? null : String(rev) });
       return res.status(200).json({ state: B.sanitizeState(state, Date.now()), games, rev: rev == null ? null : String(rev), serverNow: Date.now() });
     }
     if (req.method !== 'POST') { res.setHeader('Allow', ['GET', 'POST']); return res.status(405).end('Method Not Allowed'); }
     const body = req.body && typeof req.body === 'object' ? req.body : {};
-    if (body.action === 'adminSetScore') return res.status(200).json(await adminSetScore(body));
-    if (body.action === 'adminSync') { await requireAdmin(body); const state = await loadState(); await syncScores(state, true); return res.status(200).json({ ok: true }); }
+    const pool = poolOf(body.pool);
+    const K = keys(pool);
+    if (body.action === 'adminSetScore') return res.status(200).json(await adminSetScore(body, pool));
+    if (body.action === 'adminSync') { await requireAdmin(body); const state = await loadState(pool); await syncScores(state, K, true); return res.status(200).json({ ok: true }); }
     const fn = actions[body.action];
     if (!fn) return res.status(400).json({ ok: false, error: 'Unknown action.' });
-    const out = await withLock(async () => {
-      const state = await loadState();
-      const result = await fn({ state, body });
-      if (result.state) { await kv.set(K.state, result.state); await bump(); }
+    const out = await withLock(K, async () => {
+      const state = await loadState(pool);
+      const result = await fn({ state, body, pool, K });
+      if (result.state) { await kv.set(K.state, result.state); await bump(K); }
       return result.data || { ok: true };
     });
     return res.status(200).json(out);

@@ -2,46 +2,47 @@ import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import * as B from '../lib/boxesCore';
 import { useAdminMode } from '../lib/admin';
 
-// Christmas Day box pools — its own landing page + the pools themselves, at /#/christmas.
-// Not linked from the Grade A Beef Pools landing page (share the link directly).
+// Christmas Day box pools — its own landing page + the pools themselves, at /#/christmas (real) and /#/christmas/beta (practice).
+// Not linked from anywhere else on the site (share the link directly).
 const T = { bg: '#0B1510', panel: '#12221A', panel2: '#183024', line: '#25432F', red: '#D23B34', gold: '#EBC25A', cream: '#F7F1E3', muted: '#8FAA9A', green: '#43C46F', blue: '#6AA7FF' };
 const inputStyle = { background: '#07100B', border: `1px solid ${T.line}`, color: T.cream, borderRadius: 8, padding: '8px 10px', fontSize: 14, width: '100%' };
 
-async function api(body) {
-  const res = await fetch('/api/boxes', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+async function api(body, pool) {
+  const res = await fetch('/api/boxes', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...body, pool }) });
   let json = {};
   try { json = await res.json(); } catch (e) { /* not JSON */ }
   if (!res.ok || json.ok === false) throw new Error(json.error || `Something went wrong (${res.status}).`);
   return json;
 }
 
-function useBoxes() {
+function useBoxes(pool) {
+  const q = pool === 'beta' ? '?pool=beta' : '';
   const [data, setData] = useState(null);
   const [error, setError] = useState(null);
   const rev = useRef(null);
   const load = useCallback(async () => {
     try {
-      const r = await fetch('/api/boxes');
+      const r = await fetch('/api/boxes' + q);
       if (!r.ok) throw new Error(`Could not load the pools (${r.status}).`);
       const j = await r.json(); rev.current = j.rev; setData(j); setError(null);
     } catch (e) { setError(String(e.message || e)); }
-  }, []);
+  }, [q]);
   useEffect(() => {
     load();
     const t = setInterval(async () => {
       try {
         if (typeof document !== 'undefined' && document.hidden) return;
-        const r = await fetch('/api/boxes?rev=1'); if (!r.ok) return;
+        const r = await fetch('/api/boxes?rev=1' + (pool === 'beta' ? '&pool=beta' : '')); if (!r.ok) return;
         const j = await r.json(); if (j.rev !== rev.current) load();
       } catch (e) { /* next tick */ }
     }, 20000);
     return () => clearInterval(t);
-  }, [load]);
+  }, [load, pool]);
   return { data, error, reload: load };
 }
 
-const IDK = 'boxes-xmas26-id';
-function useIdentity() {
+function useIdentity(pool) {
+  const IDK = pool === 'beta' ? 'boxes-xmas26beta-id' : 'boxes-xmas26-id';
   const [id, setId] = useState(() => { try { return JSON.parse(localStorage.getItem(IDK)) || null; } catch (e) { return null; } });
   const save = (v) => { setId(v); try { if (v) localStorage.setItem(IDK, JSON.stringify(v)); else localStorage.removeItem(IDK); } catch (e) { /* private mode */ } };
   return [id, save];
@@ -83,11 +84,13 @@ function Btn({ children, onClick, kind = 'gold', disabled, small }) {
 
 const TABS = [['grids', '🎄 The Boxes'], ['money', '💰 Money'], ['entries', '👥 Entries'], ['rules', '📖 Rules']];
 
-export default function Boxes() {
-  const { data, error, reload } = useBoxes();
+export default function Boxes({ beta = false }) {
+  const pool = beta ? 'beta' : 'live';
+  const { data, error, reload } = useBoxes(pool);
   const [tab, setTab] = useState('grids');
   const [gameId, setGameId] = useState(null);
-  const [me, setMe] = useIdentity();
+  const [me, setMe] = useIdentity(pool);
+  useEffect(() => { const old = document.title; document.title = beta ? 'Christmas Day Box Pools (Beta Test)' : 'Christmas Day Box Pools'; return () => { document.title = old; }; }, [beta]);
   const [toast, setToast] = useState(null);
   const [busy, setBusy] = useState(false);
   const [assignTo, setAssignTo] = useState(''); // admin: click a square to give it to this entry
@@ -96,7 +99,7 @@ export default function Boxes() {
   const flash = useCallback((msg, ok = true) => { setToast({ msg, ok }); setTimeout(() => setToast(null), 4500); }, []);
   const run = useCallback(async (body, okMsg) => {
     setBusy(true);
-    try { const r = await api(body); await reload(); if (okMsg) flash(okMsg); return r; }
+    try { const r = await api(body, pool); await reload(); if (okMsg) flash(okMsg); return r; }
     catch (e) { flash(String(e.message || e), false); return null; }
     finally { setBusy(false); }
   }, [reload, flash]);
@@ -108,7 +111,7 @@ export default function Boxes() {
 
   const c = state.config;
   const gl = c.games;
-  const gid = gameId || gl[0].id;
+  const gid = gameId || gl[0]?.id;
   const entry = state.entries.find(e => e.id === me?.entryId) || null;
   const mine = entry ? B.squaresOf(state, entry.id) : [];
   const open = B.picksOpen(state, data.serverNow || Date.now());
@@ -131,7 +134,7 @@ export default function Boxes() {
   };
 
   return (
-    <Shell right={isAdmin ? <button onClick={exitAdmin} style={{ color: T.gold, fontSize: 12 }}>Exit admin</button> : <button onClick={openPrompt} style={{ color: T.muted, fontSize: 12 }}>Admin</button>}>
+    <Shell beta={beta} kicker={beta ? '🧪 Practice run · three random games · one entry' : undefined} subtitle={gl.length ? gl.map(g => g.label).join(' · ') : 'Games get picked by the admin'} right={isAdmin ? <button onClick={exitAdmin} style={{ color: T.gold, fontSize: 12 }}>Exit admin</button> : <button onClick={openPrompt} style={{ color: T.muted, fontSize: 12 }}>Admin</button>}>
       {adminPrompt && (
         <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,.7)', zIndex: 60 }} className="flex items-center justify-center px-4">
           <div style={{ background: T.panel, border: `2px solid ${T.gold}`, borderRadius: 12, padding: 18, width: 300 }}>
@@ -161,11 +164,12 @@ export default function Boxes() {
 
       {(tab === 'grids' || (tab === 'admin' && isAdmin)) && (
         <div className="space-y-3">
-          {tab === 'grids' && !entry && <JoinPanel state={state} flash={flash} setMe={setMe} reload={reload} />}
+          {gl.length === 0 && <Panel title="No games picked yet" sub="This practice pool needs its games. The admin picks them in the Admin tab (Practice games)." />}
+          {tab === 'grids' && !entry && <JoinPanel state={state} flash={flash} setMe={setMe} reload={reload} pool={pool} />}
           {tab === 'grids' && entry && <MePanel state={state} entry={entry} mine={mine} open={open} onLogout={() => setMe(null)} />}
-          <GameTabs games={gl} states={games} gid={gid} setGid={setGameId} />
-          <GamePanel state={state} games={games} game={gl.find(g => g.id === gid)} me={entry} onCell={onCell} adminAssign={tab === 'admin' && isAdmin ? assignTo : null} />
-          {tab === 'admin' && isAdmin && <AdminPanel state={state} games={games} adminHash={adminHash} run={run} busy={busy} assignTo={assignTo} setAssignTo={setAssignTo} flash={flash} />}
+          {gl.length > 0 && <GameTabs games={gl} states={games} gid={gid} setGid={setGameId} />}
+          {gl.length > 0 && <GamePanel state={state} games={games} game={gl.find(g => g.id === gid) || gl[0]} me={entry} onCell={onCell} adminAssign={tab === 'admin' && isAdmin ? assignTo : null} />}
+          {tab === 'admin' && isAdmin && <AdminPanel state={state} games={games} adminHash={adminHash} run={run} busy={busy} assignTo={assignTo} setAssignTo={setAssignTo} flash={flash} beta={beta} />}
         </div>
       )}
       {tab === 'money' && <Money state={state} games={games} />}
@@ -175,16 +179,17 @@ export default function Boxes() {
   );
 }
 
-function Shell({ children, right }) {
+function Shell({ children, right, beta, kicker, subtitle }) {
   return (
     <div style={{ background: T.bg, color: T.cream, minHeight: '100vh' }}>
+      {beta && <div style={{ background: T.gold, color: '#10190F', textAlign: 'center', fontWeight: 800, letterSpacing: 1, fontSize: 13, padding: '6px 8px' }}>🧪 BETA TEST — practice pool with random real games. Nothing here counts and no money changes hands.</div>}
       <div style={{ background: 'linear-gradient(180deg,#1B3B2A 0%,#0B1510 100%)', borderBottom: `3px solid ${T.red}`, position: 'relative', overflow: 'hidden' }}>
         <div style={{ position: 'absolute', inset: 0, opacity: 0.18, backgroundImage: 'radial-gradient(circle at 15% 30%, #fff 1.5px, transparent 2px), radial-gradient(circle at 70% 60%, #fff 1.2px, transparent 2px), radial-gradient(circle at 45% 15%, #fff 1px, transparent 2px)', backgroundSize: '90px 90px, 120px 120px, 70px 70px' }} />
         <div className="max-w-3xl mx-auto px-4 py-6 flex items-start justify-between gap-3" style={{ position: 'relative' }}>
           <div>
-            <div style={{ color: T.muted, fontSize: 12, letterSpacing: 2, textTransform: 'uppercase' }}>🎄 Fri Dec 25 · three games · one entry</div>
+            <div style={{ color: T.muted, fontSize: 12, letterSpacing: 2, textTransform: 'uppercase' }}>{kicker || '🎄 Fri Dec 25 · three games · one entry'}</div>
             <h1 style={{ fontFamily: 'Impact, Haettenschweiler, "Arial Narrow Bold", sans-serif', fontSize: 'clamp(34px, 9vw, 56px)', letterSpacing: 2, color: T.gold, lineHeight: 1.05, textTransform: 'uppercase', marginTop: 4 }}>Christmas Day<br /><span style={{ color: T.red, textShadow: '0 0 1px #000' }}>Box Pools</span></h1>
-            <div style={{ color: T.cream, marginTop: 8, fontSize: 14, opacity: 0.9 }}>Packers @ Bears · Bills @ Broncos · Rams @ Seahawks</div>
+            <div style={{ color: T.cream, marginTop: 8, fontSize: 14, opacity: 0.9 }}>{subtitle || 'Packers @ Bears · Bills @ Broncos · Rams @ Seahawks'}</div>
           </div>
           {right}
         </div>
@@ -194,7 +199,7 @@ function Shell({ children, right }) {
   );
 }
 
-function JoinPanel({ state, flash, setMe, reload }) {
+function JoinPanel({ state, flash, setMe, reload, pool }) {
   const [mode, setMode] = useState('join');
   const [f, setF] = useState({ name: '', pin: '' });
   const [busy, setBusy] = useState(false);
@@ -202,7 +207,7 @@ function JoinPanel({ state, flash, setMe, reload }) {
   const submit = async () => {
     setBusy(true);
     try {
-      const r = await api({ action: mode === 'join' ? 'join' : 'login', name: f.name, pin: f.pin });
+      const r = await api({ action: mode === 'join' ? 'join' : 'login', name: f.name, pin: f.pin }, pool);
       setMe({ entryId: r.entryId, pin: f.pin, name: f.name.trim() });
       await reload();
       flash(mode === 'join' ? 'You’re in! Now tap squares below. Remember your PIN.' : r.newPin ? 'PIN saved — remember it!' : 'Welcome back.');
@@ -216,7 +221,7 @@ function JoinPanel({ state, flash, setMe, reload }) {
       </div>
       <div className="space-y-2">
         <input value={f.name} onChange={e => setF(x => ({ ...x, name: e.target.value }))} placeholder="Your name" style={inputStyle} />
-        <input type="password" inputMode="numeric" value={f.pin} onChange={e => setF(x => ({ ...x, pin: e.target.value }))} onKeyDown={e => e.key === 'Enter' && submit()} placeholder={mode === 'join' ? 'Choose a 4–8 digit PIN' : 'Your PIN (or choose one if Kenny added you)'} style={inputStyle} />
+        <input type="password" inputMode="numeric" value={f.pin} onChange={e => setF(x => ({ ...x, pin: e.target.value }))} onKeyDown={e => e.key === 'Enter' && submit()} placeholder={mode === 'join' ? 'Choose a 4–8 digit PIN' : 'Your PIN (or choose one if the organizer added you)'} style={inputStyle} />
         <Btn disabled={busy || !f.name.trim() || f.pin.length < 4} onClick={submit}>{mode === 'join' ? 'Enter the pools' : 'Log in'}</Btn>
       </div>
     </Panel>
@@ -234,7 +239,7 @@ function MePanel({ state, entry, mine, open, onLogout }) {
       <div style={{ fontSize: 14, marginTop: 4 }}>
         {open ? <>You have <b>{mine.length}</b> square{mine.length === 1 ? '' : 's'}{cap ? ` (up to ${cap})` : ''}. Tap any open square to take it — you can take as many as you like. Tap one of yours to give it back.</> : <>Squares are locked. You have {mine.length}.</>}
       </div>
-      {!entry.paid && <div style={{ color: T.muted, fontSize: 12, marginTop: 6 }}>Send {B.money(state.config.entryFee)} to Kenny — Zelle: Kenny.beverly@gmail.com, or text/call 732-586-5522 for other options.</div>}
+      {!entry.paid && !state.config.beta && state.config.payInfo && <div style={{ color: T.muted, fontSize: 12, marginTop: 6 }}>{state.config.payInfo}</div>}
     </Panel>
   );
 }
@@ -265,7 +270,7 @@ function GamePanel({ state, games, game, me, onCell, adminAssign }) {
   const ax = state.axes;
   const line = (side) => { const l = gs?.[side]?.lines || []; return [0, 1, 2, 3].map(i => (l[i] == null ? '–' : l[i])).concat(l.length > 4 ? [l.slice(4).reduce((s, x) => s + x, 0)] : []); };
   return (
-    <Panel title={game.label} sub={`${game.when} · ${fmtStatus(game, gs)}`}>
+    <Panel title={game.label} sub={gs && gs.state !== 'pre' ? `${game.when} · ${fmtStatus(game, gs)}` : game.when}>
       {/* scoreboard */}
       <div style={{ overflowX: 'auto', marginBottom: 10 }}>
         <table style={{ width: '100%', fontSize: 13, borderCollapse: 'collapse' }}>
@@ -320,7 +325,7 @@ function GamePanel({ state, games, game, me, onCell, adminAssign }) {
               <div style={{ textAlign: 'right' }}>
                 {s ? (s.square == null ? <span style={{ color: T.muted }}>{s.away}–{s.home} · numbers not revealed yet</span>
                   : s.ownerId ? <span><span style={{ color: T.muted }}>{game.away} {s.away} – {game.home} {s.home} → </span><b style={{ color: T.gold }}>{nameOf(s.ownerId)}</b></span>
-                    : <span style={{ color: T.muted }}>{s.away}–{s.home} · empty square (Kenny decides)</span>) : <span style={{ color: T.muted }}>not decided yet</span>}
+                    : <span style={{ color: T.muted }}>{s.away}–{s.home} · empty square (the organizer decides)</span>) : <span style={{ color: T.muted }}>not decided yet</span>}
               </div>
             </div>
           );
@@ -383,7 +388,7 @@ function Rules({ state }) {
   const Item = ({ h, children }) => <div style={{ marginBottom: 10 }}><div style={{ color: T.gold, fontWeight: 800 }}>{h}</div><div style={{ fontSize: 14, color: T.cream }}>{children}</div></div>;
   return (
     <Panel title="How it works">
-      <Item h="One entry, all three games">{B.money(c.entryFee)} gets you into all three Christmas Day box pools — Packers @ Bears (1:00 ET), Bills @ Broncos (4:30 ET) and Rams @ Seahawks (8:15 ET). {B.money(c.fundraiserPerEntry)} of every entry goes to {c.fundraiserName}; the other {B.money(c.entryFee - c.fundraiserPerEntry)} goes to the pools — {B.money(c.perGamePerEntry)} per game.</Item>
+      <Item h="One entry, all three games">{B.money(c.entryFee)} gets you into all three box pools — {c.games.length ? c.games.map(g => `${g.label} (${g.when})`).join(', ') : 'three games'}. {B.money(c.fundraiserPerEntry)} of every entry goes to {c.fundraiserName}; the other {B.money(c.entryFee - c.fundraiserPerEntry)} goes to the pools — {B.money(c.perGamePerEntry)} per game.</Item>
       <Item h="Your squares">Pick as many squares as you like on the 10×10 grid — there is no limit per entry. Your entry fee is the same either way, and the pots are based on entries, not squares. You hold the same squares in all three games. Until picking closes you can give a square back and take a different one.</Item>
       <Item h="The numbers">The 0–9 numbers stay hidden while people pick. When picking closes, the commissioner locks the grid and the digits are drawn at random for the columns and the rows — one draw that is used for all three games — then revealed to everyone before the first kickoff. After that nobody can change anything. The home team is across the top and the away team is down the side.</Item>
       <Item h="Winning">Take the last digit of each team's score at the end of the 1st quarter, halftime, the 3rd quarter and the final. Where that row and column meet is the winning square. Four winners per game: {B.PAYOUTS.map((p, k) => `${p.label} ${pct[k]}%`).join(' · ')}. The final score includes overtime.</Item>
@@ -394,8 +399,11 @@ function Rules({ state }) {
   );
 }
 
-function AdminPanel({ state, games, adminHash, run, busy, assignTo, setAssignTo, flash }) {
+function AdminPanel({ state, games, adminHash, run, busy, assignTo, setAssignTo, flash, beta }) {
   const c = state.config;
+  const tomorrow = () => new Date(Date.now() + 864e5).toLocaleDateString('en-CA', { timeZone: 'America/New_York' }).replace(/-/g, '');
+  const [gdate, setGdate] = useState(tomorrow());
+  const [payInfo, setPayInfo] = useState(c.payInfo || '');
   const [fr, setFr] = useState(c.fundraiserName);
   const [pct, setPct] = useState(c.payoutPct.map(String));
   const [nm, setNm] = useState('');
@@ -404,6 +412,16 @@ function AdminPanel({ state, games, adminHash, run, busy, assignTo, setAssignTo,
   const filled = state.squares.filter(Boolean).length;
   return (
     <div className="space-y-3">
+      {beta && (
+        <Panel title="Practice games" sub="The beta pool plays 3 random real NFL games from whatever day you choose. Picking new games clears the numbers (entries and squares stay).">
+          <div className="flex items-end gap-2 flex-wrap">
+            <label style={{ fontSize: 12, color: T.muted }}>Game day (YYYYMMDD)<input value={gdate} onChange={e => setGdate(e.target.value)} inputMode="numeric" style={{ ...inputStyle, width: 130 }} /></label>
+            <Btn small disabled={busy} onClick={() => act('adminPickGames', { date: gdate }, 'Picked 3 random games.')}>🎲 Pick 3 random games</Btn>
+            <Btn small kind="red" disabled={busy} onClick={() => { if (window.confirm('Wipe ALL practice entries, squares and numbers?')) act('adminResetBeta', {}, 'Practice pool reset.'); }}>Reset practice pool</Btn>
+          </div>
+          <div style={{ color: T.muted, fontSize: 12, marginTop: 6 }}>{c.games.length ? `Playing: ${c.games.map(g => `${g.label} (${g.when})`).join('  ·  ')}` : 'No games picked yet.'}</div>
+        </Panel>
+      )}
       <Panel title="Picking & the draw" sub={`${filled} of 100 squares taken · ${state.entries.length} entries · numbers ${state.config.revealed ? 'REVEALED to everyone' : state.axesDrawn ? 'drawn but still HIDDEN (picking is locked)' : 'not drawn yet'}`}>
         <div className="flex flex-wrap gap-2">
           <Btn small kind="ghost" disabled={busy || state.axesDrawn} onClick={() => act('adminFillRandom', {}, 'Empty squares handed out at random.')}>🎲 Fill empty squares at random</Btn>
@@ -425,7 +443,8 @@ function AdminPanel({ state, games, adminHash, run, busy, assignTo, setAssignTo,
         </div>
         <div style={{ fontSize: 12, color: T.muted, margin: '8px 0 2px' }}>Payout % (Q1 · Half · Q3 · Final — must add to 100)</div>
         <div className="flex gap-2">{pct.map((v, i) => <input key={i} value={v} onChange={e => setPct(p => p.map((x, j) => (j === i ? e.target.value : x)))} inputMode="decimal" style={{ ...inputStyle, width: 70 }} />)}</div>
-        <div className="mt-2"><Btn small disabled={busy} onClick={() => act('adminConfig', { patch: { fundraiserName: fr, payoutPct: pct } }, 'Settings saved.')}>Save settings</Btn></div>
+        <label style={{ fontSize: 12, color: T.muted, display: 'block', marginTop: 8 }}>Payment instructions (shown to people who haven’t paid yet)<textarea value={payInfo} onChange={e => setPayInfo(e.target.value)} rows={2} style={{ ...inputStyle, resize: 'vertical' }} /></label>
+        <div className="mt-2"><Btn small disabled={busy} onClick={() => act('adminConfig', { patch: { fundraiserName: fr, payoutPct: pct, payInfo } }, 'Settings saved.')}>Save settings</Btn></div>
       </Panel>
 
       <Panel title="Entries" sub="Mark who has paid. “Give squares” lets you tap the grid above to hand squares to someone.">

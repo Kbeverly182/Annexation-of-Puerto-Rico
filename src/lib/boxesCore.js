@@ -18,10 +18,13 @@ export const PAYOUTS = [
   { key: 'q4', label: 'Final score', short: 'Final' },
 ];
 
-export function initialState() {
+export function initialState(pool = 'live') {
+  const beta = pool === 'beta';
   return {
     config: {
-      name: 'Christmas Day Box Pools',
+      name: beta ? 'Christmas Day Box Pools — BETA TEST' : 'Christmas Day Box Pools',
+      beta,
+      payInfo: 'Send your entry fee to Kenny — Zelle: Kenny.beverly@gmail.com, or text/call 732-586-5522 for other options.',
       entryFee: 50,
       fundraiserPerEntry: 20,
       perGamePerEntry: 10,
@@ -32,7 +35,7 @@ export function initialState() {
       payoutPct: [15, 25, 15, 45],
       joinOpen: true,
       locked: false,
-      games: DEFAULT_GAMES,
+      games: beta ? [] : DEFAULT_GAMES, // the beta pool gets its games picked by the admin (any game day)
     },
     axes: null, // { rows:[10 digits], cols:[10 digits] } once drawn
     entries: [], // { id, name, pinHash, paid, createdAt }

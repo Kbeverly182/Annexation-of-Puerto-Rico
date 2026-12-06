@@ -27,6 +27,7 @@ export default function App() {
         <Route path="/jones/league" element={<JonesLeague />} />
         <Route path="/jones/beta" element={<JonesLeague beta />} />
         <Route path="/christmas" element={<Boxes />} />
+        <Route path="/christmas/beta" element={<Boxes beta />} />
       </Routes>
     </HashRouter>
   );

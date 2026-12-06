@@ -87,7 +87,11 @@ export default async function handler(req, res) {
     }
 
     if (updated > 0) {
-      await kv.set('confidence-pool-v1', next);
+      // Fetching ESPN above takes a while; re-read the pool now so picks saved in the meantime are not overwritten.
+      const fresh = (await kv.get('confidence-pool-v1')) || data;
+      const freshResults = { ...(fresh.results || {}) };
+      for (const w of Object.keys(next.results || {})) freshResults[w] = { ...(freshResults[w] || {}), ...next.results[w] };
+      await kv.set('confidence-pool-v1', { ...fresh, results: freshResults });
       await kv.set('confidence-pool-v1:rev', Date.now().toString(36)); // lets open pages notice the change
     }
     return res.status(200).json({ ok: true, syncedAt: new Date().toISOString(), updated });

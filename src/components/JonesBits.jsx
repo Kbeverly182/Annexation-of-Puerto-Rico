@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useRef, useEffect } from 'react';
+import React, { useState, useMemo, useRef, useEffect, useLayoutEffect } from 'react';
 import { THEME as T } from '../lib/jonesClient';
 import { POS_LABEL } from '../lib/jonesCore';
 
@@ -72,41 +72,86 @@ export function PlayerPicker({ pool, pos, exclude, value, onPick, placeholder = 
 }
 
 
-// Drag-and-drop reordering that works with a finger or a mouse: grab the ⠿ handle and move the row up or down.
+// Drag-and-drop reordering that works with a finger or a mouse (same approach as the Confidence pool): grab the big ⠿ button and move.
+// The rows stay in their original DOM order for the whole drag and are only moved with CSS transforms, measured once when the drag
+// starts, so nothing jumps. The grabbed row follows your finger exactly; the other rows slide out of the way. Nothing is saved until you let go.
 // ids = current order; render(id, index, handle, dragging) draws one row; onReorder(newIds) fires when you let go.
 export function Sortable({ ids, render, onReorder, disabled }) {
   const [order, setOrder] = useState(ids);
-  const [drag, setDrag] = useState(null);
+  const [active, setActive] = useState(null); // id being dragged (state only changes at the start and end of a drag)
   const refs = useRef({});
+  const sessRef = useRef(null);
   const key = ids.join('|');
-  useEffect(() => { setOrder(ids); }, [key]); // eslint-disable-line
-  const move = (e) => {
-    if (!drag) return;
-    const others = order.filter(id => id !== drag);
-    let idx = others.length;
-    for (let i = 0; i < others.length; i++) {
-      const r = refs.current[others[i]]?.getBoundingClientRect();
-      if (r && e.clientY < r.top + r.height / 2) { idx = i; break; }
-    }
-    const next = [...others.slice(0, idx), drag, ...others.slice(idx)];
-    if (next.join('|') !== order.join('|')) setOrder(next);
+  useEffect(() => { if (!sessRef.current) setOrder(ids); }, [key]); // eslint-disable-line
+  // when a drag is over and React has put the rows in their final order, clear the temporary transforms
+  useLayoutEffect(() => {
+    if (active) return;
+    Object.values(refs.current).forEach(n => { if (n && n.style) { n.style.transform = ''; n.style.transition = ''; n.style.willChange = ''; } });
+  }, [active]);
+
+  const layout = (sess) => { // slide every row except the grabbed one to where it would land
+    const finalTop = {}; let y = 0;
+    sess.order.forEach(g => { finalTop[g] = y; y += (sess.heights[g] || 0) + sess.gap; });
+    sess.finalTop = finalTop;
+    sess.base.forEach(g => { if (g === sess.id) return; const n = refs.current[g]; if (n) n.style.transform = `translateY(${(finalTop[g] || 0) - (sess.rel[g] || 0)}px)`; });
   };
-  const end = () => {
-    if (!drag) return;
-    setDrag(null);
-    if (order.join('|') !== key) onReorder(order);
+  const begin = (e, id) => {
+    if (disabled || sessRef.current) return;
+    e.preventDefault();
+    const first = refs.current[order[0]]; if (!first) return;
+    try { e.currentTarget.setPointerCapture(e.pointerId); } catch (err) { /* ignore */ }
+    const rel = {}, heights = {};
+    order.forEach(g => { const n = refs.current[g]; if (n) { rel[g] = n.offsetTop - first.offsetTop; heights[g] = n.offsetHeight; } });
+    const gap = order.length > 1 ? Math.max(0, (rel[order[1]] || 0) - ((rel[order[0]] || 0) + (heights[order[0]] || 0))) : 0;
+    const last = order[order.length - 1];
+    sessRef.current = { id, pointerId: e.pointerId, base: [...order], order: [...order], startY: e.clientY, scrollY0: window.scrollY, rel, heights, gap, total: (rel[last] || 0) + (heights[last] || 0), ending: false };
+    order.forEach(g => { const n = refs.current[g]; if (n) { n.style.willChange = 'transform'; n.style.transition = g === id ? 'none' : 'transform 160ms ease'; } });
+    setActive(id);
+  };
+  const move = (e) => {
+    const sess = sessRef.current;
+    if (!sess || sess.ending || e.pointerId !== sess.pointerId) return;
+    if (e.clientY < 70) window.scrollBy(0, -14); else if (e.clientY > window.innerHeight - 70) window.scrollBy(0, 14); // edge auto-scroll
+    const h = sess.heights[sess.id] || 0;
+    let dy = e.clientY - sess.startY + (window.scrollY - sess.scrollY0);
+    dy = Math.max(-(sess.rel[sess.id] || 0), Math.min(sess.total - h - (sess.rel[sess.id] || 0), dy));
+    const node = refs.current[sess.id]; if (node) node.style.transform = `translateY(${dy}px)`;
+    // moving down: the grabbed row's bottom edge pushes past a row's midpoint; moving up: its top edge does (works for rows of different heights)
+    const edge = (sess.rel[sess.id] || 0) + dy + (dy >= 0 ? h : 0);
+    let target = 0;
+    sess.base.forEach(g => { if (g !== sess.id && (sess.rel[g] || 0) + (sess.heights[g] || 0) / 2 < edge) target++; });
+    const others = sess.base.filter(g => g !== sess.id);
+    const next = [...others.slice(0, target), sess.id, ...others.slice(target)];
+    if (next.join('|') !== sess.order.join('|')) { sess.order = next; layout(sess); }
+  };
+  const end = (e) => {
+    const sess = sessRef.current;
+    if (!sess || sess.ending || e.pointerId !== sess.pointerId) return;
+    sess.ending = true;
+    layout(sess);
+    const node = refs.current[sess.id];
+    if (node) { node.style.transition = 'transform 120ms ease'; node.style.transform = `translateY(${(sess.finalTop[sess.id] || 0) - (sess.rel[sess.id] || 0)}px)`; }
+    setTimeout(() => { // glide done: hand over to React's real order and save
+      const changed = sess.order.join('|') !== sess.base.join('|');
+      sessRef.current = null;
+      if (changed) setOrder(sess.order);
+      setActive(null);
+      if (changed) onReorder(sess.order);
+    }, 130);
   };
   return (
-    <div>
+    <div style={{ position: 'relative' }}>
       {order.map((id, i) => {
+        const on = active === id;
         const handle = (
-          <span title="Drag to reorder" onPointerDown={(e) => { if (disabled) return; e.preventDefault(); e.currentTarget.setPointerCapture?.(e.pointerId); setDrag(id); }}
-            onPointerMove={move} onPointerUp={end} onPointerCancel={end}
-            style={{ cursor: disabled ? 'default' : 'grab', touchAction: 'none', userSelect: 'none', color: T.muted, fontSize: 18, padding: '2px 8px', lineHeight: 1 }}>⠿</span>
+          <button type="button" title="Drag to reorder" aria-label="Drag to reorder" onPointerDown={(e) => begin(e, id)} onPointerMove={move} onPointerUp={end} onPointerCancel={end}
+            className="flex items-center justify-center shrink-0"
+            style={{ width: 44, height: 44, borderRadius: 8, background: on ? T.gold : T.panel, border: `2px solid ${on ? T.gold : 'rgba(242,177,56,0.55)'}`, color: on ? '#10131F' : T.gold, fontSize: 24, lineHeight: 1, cursor: on ? 'grabbing' : 'grab', touchAction: 'none', userSelect: 'none', WebkitUserSelect: 'none', opacity: disabled ? 0.5 : 1 }}>⠿</button>
         );
         return (
-          <div key={id} ref={el => { refs.current[id] = el; }} style={{ opacity: drag === id ? 0.65 : 1, background: drag === id ? 'rgba(235,194,90,0.12)' : 'transparent', transition: drag ? 'none' : 'background .15s' }}>
-            {render(id, i, handle, drag === id)}
+          <div key={id} ref={el => { refs.current[id] = el; }}
+            style={{ position: 'relative', zIndex: on ? 5 : 'auto', background: on ? '#26305A' : 'transparent', boxShadow: on ? '0 8px 22px rgba(0,0,0,.55)' : 'none', borderRadius: on ? 10 : 0 }}>
+            {render(id, i, handle, on)}
           </div>
         );
       })}

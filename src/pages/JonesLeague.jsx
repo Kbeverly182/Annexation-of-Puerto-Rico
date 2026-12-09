@@ -446,21 +446,24 @@ function Waivers({ state, games, order, me, asTeam, busy }) {
           render={(gid, gi, gHandle) => { const g = claimGroups.find(x => x.drop.id === gid); if (!g) return null; return (
           <div style={{ border: `1px solid ${T.line}`, borderRadius: 10, background: T.panel2, margin: '8px 0', padding: '6px 10px' }}>
             <div className="flex items-center justify-between gap-2" style={{ padding: '2px 0 4px' }}>
-              <span style={{ fontSize: 14 }}>{gHandle}<span style={{ color: T.red, fontWeight: 800 }}>Dropping:</span> <b>{g.drop.name}</b> <span style={{ color: T.muted, fontSize: 12 }}>{C.POS_LABEL[g.drop.pos]} · {g.drop.team}</span></span>
-              {claimGroups.length > 1 && <span className="flex gap-1">
-                <Btn small kind="ghost" disabled={busy || gi === 0} onClick={() => saveClaimOrder(moveIn(claimGroups, gi, -1))}>↑</Btn>
-                <Btn small kind="ghost" disabled={busy || gi === claimGroups.length - 1} onClick={() => saveClaimOrder(moveIn(claimGroups, gi, 1))}>↓</Btn>
-              </span>}
+              <span style={{ fontSize: 14 }}><span style={{ color: T.red, fontWeight: 800 }}>Dropping:</span> <b>{g.drop.name}</b> <span style={{ color: T.muted, fontSize: 12 }}>{C.POS_LABEL[g.drop.pos]} · {g.drop.team}</span></span>
+              <span className="flex items-center gap-1">
+                {claimGroups.length > 1 && <>
+                  <Btn small kind="ghost" disabled={busy || gi === 0} onClick={() => saveClaimOrder(moveIn(claimGroups, gi, -1))}>↑</Btn>
+                  <Btn small kind="ghost" disabled={busy || gi === claimGroups.length - 1} onClick={() => saveClaimOrder(moveIn(claimGroups, gi, 1))}>↓</Btn>
+                  {gHandle}</>}
+              </span>
             </div>
             {g.claims.length > 1 && <div style={{ color: T.muted, fontSize: 11, marginBottom: 2 }}>Your choices for {g.drop.name.split(' ').slice(-1)[0]}, best first — you get the first one still available.</div>}
             <Sortable ids={g.claims.map(c => c.id)} disabled={busy} onReorder={(ids) => saveClaimOrder(claimGroups.map(x => (x === g ? { ...x, claims: ids.map(id => x.claims.find(c => c.id === id)).filter(Boolean) } : x)))}
               render={(id, i, handle) => { const c = g.claims.find(x => x.id === id); if (!c) return null; return (
-                <div className="flex items-center justify-between gap-2" style={{ borderTop: i ? `1px solid ${T.line}` : 'none', padding: '7px 0', fontSize: 14 }}>
-                  <span>{handle}<b style={{ color: T.gold }}>{i + 1}.</b> <span style={{ color: T.green }}>+ {c.add.name}</span> <span style={{ color: T.muted, fontSize: 12 }}>{c.add.team}</span></span>
-                  <span className="flex gap-1">
+                <div className="flex items-center gap-2" style={{ borderTop: i ? `1px solid ${T.line}` : 'none', padding: '7px 0', fontSize: 14 }}>
+                  <Btn small kind="red" disabled={busy} onClick={() => asTeam('removeClaim', { claimId: c.id }, 'Claim removed.')}>✕</Btn>
+                  <span style={{ flex: 1, minWidth: 0 }}><b style={{ color: T.gold }}>{i + 1}.</b> <span style={{ color: T.green }}>+ {c.add.name}</span> <span style={{ color: T.muted, fontSize: 12 }}>{c.add.team}</span></span>
+                  <span className="flex items-center gap-1">
                     <Btn small kind="ghost" disabled={busy || i === 0} onClick={() => saveClaimOrder(claimGroups.map(x => (x === g ? { ...x, claims: moveIn(x.claims, i, -1) } : x)))}>↑</Btn>
                     <Btn small kind="ghost" disabled={busy || i === g.claims.length - 1} onClick={() => saveClaimOrder(claimGroups.map(x => (x === g ? { ...x, claims: moveIn(x.claims, i, 1) } : x)))}>↓</Btn>
-                    <Btn small kind="red" disabled={busy} onClick={() => asTeam('removeClaim', { claimId: c.id }, 'Claim removed.')}>✕</Btn>
+                    {handle}
                   </span>
                 </div>
               ); }} />
@@ -485,12 +488,13 @@ function Waivers({ state, games, order, me, asTeam, busy }) {
                   {adds.length === 0 && <div style={{ color: T.muted, fontSize: 13 }}>None yet — tap players in the list below.</div>}
                   {adds.length > 1 && <div style={{ color: T.muted, fontSize: 12 }}>Drag ⠿ to put them in your order of preference.</div>}
                   <Sortable ids={adds.map(p => p.id)} onReorder={(order) => setAdds(a => order.map(id => a.find(x => x.id === id)).filter(Boolean))} render={(id, i, handle) => { const p = adds.find(x => x.id === id); if (!p) return null; return (
-                    <div className="flex items-center justify-between gap-2" style={{ padding: '4px 0', fontSize: 14 }}>
-                      <span>{handle}<b style={{ color: T.gold }}>{i + 1}.</b> <span style={{ color: T.green }}>+ {p.name}</span> <span style={{ color: T.muted, fontSize: 12 }}>{p.team}</span></span>
-                      <span className="flex gap-1">
+                    <div className="flex items-center gap-2" style={{ padding: '4px 0', fontSize: 14 }}>
+                      <Btn small kind="red" onClick={() => { if (adds.length <= 1) setDropId(''); setAdds(a => a.filter(x => x.id !== p.id)); }}>✕</Btn>
+                      <span style={{ flex: 1, minWidth: 0 }}><b style={{ color: T.gold }}>{i + 1}.</b> <span style={{ color: T.green }}>+ {p.name}</span> <span style={{ color: T.muted, fontSize: 12 }}>{p.team}</span></span>
+                      <span className="flex items-center gap-1">
                         <Btn small kind="ghost" disabled={i === 0} onClick={() => setAdds(a => { const n = [...a]; [n[i - 1], n[i]] = [n[i], n[i - 1]]; return n; })}>↑</Btn>
                         <Btn small kind="ghost" disabled={i === adds.length - 1} onClick={() => setAdds(a => { const n = [...a]; [n[i + 1], n[i]] = [n[i], n[i + 1]]; return n; })}>↓</Btn>
-                        <Btn small kind="red" onClick={() => { if (adds.length <= 1) setDropId(''); setAdds(a => a.filter(x => x.id !== p.id)); }}>✕</Btn>
+                        {handle}
                       </span>
                     </div>
                   ); }} />

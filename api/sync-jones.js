@@ -1,6 +1,6 @@
 import { kv } from '@vercel/kv';
 import { fetchGameStats } from './sync-lineup.js';
-import { scoreGame, fixAbbr, processWaivers, migrateState, activeBait } from '../src/lib/jonesCore.js';
+import { scoreGame, fixAbbr, processWaivers, migrateState, activeBait, waiverPlan } from '../src/lib/jonesCore.js';
 const C_migrate = (s) => (s ? migrateState(s) : s);
 
 // The Jones League — stats sync + weekly waiver run.
@@ -31,6 +31,8 @@ export async function lazySync(pool) {
     const rounds = state?.config?.rounds || [];
     if (!rounds.length) return;
     const now = Date.now();
+    // Waivers whose time has come (Wednesday 3 AM ET, or 24 hours after a drop) run on their own — nobody has to press anything.
+    try { if (waiverPlan(C_migrate(state), games || {}, now).run) await autoWaivers(pool); } catch (e) { /* the next poll tries again */ }
     const live = Object.values(games || {}).some(g => {
       const ko = Date.parse(g.kickoff) || 0;
       return g.state === 'in' || (g.state === 'post' && !g.final) || (g.state === 'pre' && now >= ko - 20 * 60e3 && now <= ko + 5 * 3600e3);
@@ -210,23 +212,32 @@ export async function withLock(pool, fn) {
   throw new Error('The league is busy — try again in a moment.');
 }
 
-export async function runWaivers(pool, { force = false } = {}) {
+// Processes whatever waiver claims are due: the weekly Wednesday run, and each dropped player's 24-hour run.
+// Safe to call as often as you like — it does nothing when nothing is due. force = run the Wednesday process now regardless.
+export async function autoWaivers(pool, { force = false } = {}) {
   const K = jonesKeys(pool);
-  await syncOne(pool); // fresh stats first, so waiver priority is based on current scores
+  const peek = C_migrate(await kv.get(K.state));
+  if (!peek) return { ok: true, skipped: 'league not set up' };
+  const peekGames = (await kv.get(K.games)) || {};
+  const first = waiverPlan(peek, peekGames, Date.now());
+  if (!force && !first.run) return { ok: true, skipped: 'nothing is due' };
+  if (!force) { const got = await kv.set(`jones-auto:${pool}`, '1', { nx: true, ex: 30 }); if (!got) return { ok: true, skipped: 'another run is starting' }; }
+  if (force || first.weekly) await syncOne(pool); // fresh stats first, so waiver priority is based on current scores
   return withLock(pool, async () => {
     const state = C_migrate(await kv.get(K.state));
     if (!state) return { ok: true, skipped: 'league not set up' };
-    if (!force && !(state.claims || []).some(c => c.status === 'pending')) return { ok: true, skipped: 'no pending claims' };
-    const last = state.runs?.[state.runs.length - 1];
-    if (!force && last && !last.undone && Date.now() - last.ts < 12 * 3600 * 1000) return { ok: true, skipped: 'waivers already ran in the last 12 hours' };
     const games = (await kv.get(K.games)) || {};
-    const { state: next, run } = processWaivers(state, games, Date.now());
+    const now = Date.now();
+    const plan = waiverPlan(state, games, now);
+    if (!force && !plan.run) return { ok: true, skipped: 'nothing is due' };
+    const { state: next, run } = processWaivers(state, games, now, { weekly: force || plan.weekly });
     next.bait = activeBait(next);
     await kv.set(K.state, next);
     await kv.set(K.rev, Date.now().toString(36));
-    return { ok: true, ran: true, won: run.won, failed: run.failed };
+    return { ok: true, ran: true, kind: run.kind, won: run.won, failed: run.failed };
   });
 }
+export const runWaivers = (pool, { force = false } = {}) => autoWaivers(pool, { force });
 
 export default async function handler(req, res) {
   const pools = req.query?.pool === 'beta' ? ['beta'] : req.query?.pool === 'live' ? ['live'] : ['live', 'beta'];
@@ -251,7 +262,8 @@ export default async function handler(req, res) {
   const out = {};
   for (const pool of pools) {
     try {
-      out[pool] = req.query?.task === 'waivers' ? await runWaivers(pool, { force: req.query?.force === '1' }) : await syncOne(pool);
+      if (req.query?.task === 'waivers') out[pool] = await autoWaivers(pool, { force: req.query?.force === '1' });
+      else { out[pool] = await syncOne(pool); try { out[pool].waivers = await autoWaivers(pool); } catch (e) { out[pool].waivers = { ok: false, error: String((e && e.message) || e) }; } }
     } catch (e) { out[pool] = { ok: false, error: String((e && e.message) || e) }; }
   }
   return res.status(200).json({ ok: Object.values(out).every(o => o.ok !== false), ...out });

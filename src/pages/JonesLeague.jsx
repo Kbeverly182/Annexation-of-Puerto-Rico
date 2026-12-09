@@ -372,6 +372,10 @@ function RosterGrid({ state, standings, teamId, games, own }) {
             </div>
           );
         })}
+        {own && roster.length > 0 && C.POSITIONS.flatMap(pos => Array.from({ length: Math.max(0, C.SLOT_COUNTS[pos] - roster.filter(p => p.pos === pos).length) }, (_, i) => (
+          <div key={pos + i} style={{ border: `1px dashed ${T.line}`, borderRadius: 10, padding: '10px 12px', color: T.muted, fontSize: 13 }}>
+            <PosTag pos={pos} /> <b>Open {C.POS_LABEL[pos]} spot</b> — add a free agent or put in a claim on the Waivers tab.
+          </div>)))}
       </div>
     </>
   );
@@ -399,7 +403,16 @@ function Waivers({ state, games, order, me, asTeam, busy }) {
   const [dropId, setDropId] = useState('');
   const [adds, setAdds] = useState([]); // ordered choices for the one player being dropped
   const [fq, setFq] = useState('');
-  const drop = roster.find(p => p.id === dropId);
+  const [listMode, setListMode] = useState('free'); // 'free' = instant adds · 'waiver' = claims
+  const [tick, setTick] = useState(0);
+  useEffect(() => { const t = setInterval(() => setTick(x => x + 1), 30000); return () => clearInterval(t); }, []);
+  const wctx = useMemo(() => C.waiverCtx(state, games, Date.now()), [state, games, tick]);
+  const infoOf = (p) => C.waiverInfoFor(wctx, p);
+  const openSp = useMemo(() => C.openSpots(state, me.id), [state, me.id]);
+  // "Drop nobody": choose an open spot at a position instead of a player. (drop.open = true; the server gets no dropId.)
+  const drop = roster.find(p => p.id === dropId) || (dropId.startsWith('open:') && openSp[dropId.slice(5)] ? { id: dropId, open: true, pos: dropId.slice(5), name: 'nobody', team: '' } : null);
+  const dropArg = drop && !drop.open ? drop.id : '';
+  const [justDrop, setJustDrop] = useState('');
   // Everyone at the dropped player's position who is still available (alive team, not on any roster, not already on your list), A–Z by last name.
   const availableAtPos = useMemo(() => {
     if (!drop) return [];
@@ -407,7 +420,25 @@ function Waivers({ state, games, order, me, asTeam, busy }) {
     const key = (p) => { if (p.pos === 'DST') return p.name.toLowerCase(); const w = p.name.trim().split(/\s+/).filter(x => !SUF.test(x)); return `${(w[w.length - 1] || '').toLowerCase()} ${w.slice(0, -1).join(' ').toLowerCase()}`; };
     return players.filter(p => p.pos === drop.pos && !owned.has(p.id)).sort((a, b) => key(a).localeCompare(key(b)));
   }, [drop, players, owned]);
-  const shown = useMemo(() => { const q = fq.trim().toLowerCase(); return q ? availableAtPos.filter(p => p.name.toLowerCase().includes(q) || p.team.toLowerCase() === q) : availableAtPos; }, [availableAtPos, fq]);
+  const freeAtPos = useMemo(() => availableAtPos.filter(p => C.waiverInfoFor(wctx, p).status === 'free'), [availableAtPos, wctx]);
+  const waitAtPos = useMemo(() => availableAtPos.filter(p => C.waiverInfoFor(wctx, p).status === 'waiver'), [availableAtPos, wctx]);
+  const shown = useMemo(() => { const q = fq.trim().toLowerCase(); const base = listMode === 'free' ? freeAtPos : waitAtPos; return q ? base.filter(p => p.name.toLowerCase().includes(q) || p.team.toLowerCase() === q) : base; }, [freeAtPos, waitAtPos, listMode, fq]);
+  const relTime = (ts) => fmtWhen(ts);
+  const nextWeekly = C.nextWeeklyRun(Date.now());
+  const addFree = async (p) => {
+    const msg = drop.open ? `Add ${p.name} (${p.team}) to your open ${C.POS_LABEL[drop.pos]} spot? Nobody is dropped. This happens right away.`
+      : `Add ${p.name} (${p.team}) and drop ${drop.name}?\n\n${drop.name} goes on waivers for 24 hours — you can only get him back with a claim. This happens right away.`;
+    if (!window.confirm(msg)) return;
+    const ok = await asTeam('freeAdd', { add: p, dropId: dropArg }, `${p.name} is on your team.`);
+    if (ok) { setAdds([]); setDropId(''); setFq(''); }
+  };
+  // Dropped players who are on 24-hour waivers right now.
+  const heldDrops = useMemo(() => {
+    const seen = new Map();
+    for (const e of state.rosterLog) if (e.type === 'drop' && (e.source === 'waiver' || e.source === 'free' || e.source === 'tradedrop')) seen.set(e.player.id, e);
+    return [...seen.values()].filter(e => !owned.has(e.player.id)).map(e => ({ player: e.player, info: C.waiverInfoFor(wctx, e.player), ts: e.ts }))
+      .filter(x => x.info.status === 'waiver' && x.info.dropRelease).sort((a, b) => a.info.dropRelease - b.info.dropRelease);
+  }, [state.rosterLog, owned, wctx]);
   const copyFrom = (g) => setAdds(a => [...a, ...g.adds.filter(x => !a.some(y => y.id === x.id))]);
   const toggleAdd = (p) => setAdds(a => (a.some(x => x.id === p.id) ? a.filter(x => x.id !== p.id) : [...a, p]));
   const myClaims = state.claims.filter(c => c.teamId === me.id && c.status === 'pending').sort((a, b) => a.rank - b.rank);
@@ -415,9 +446,15 @@ function Waivers({ state, games, order, me, asTeam, busy }) {
   // so each group's claims stay together in the queue.
   const claimGroups = useMemo(() => {
     const m = new Map();
-    for (const c of myClaims) { if (!m.has(c.drop.id)) m.set(c.drop.id, { drop: c.drop, claims: [] }); m.get(c.drop.id).claims.push(c); }
+    for (const c of myClaims) {
+      const d = c.drop || { id: 'open:' + c.add.pos, open: true, pos: c.add.pos, name: 'nobody', team: '' };
+      if (!m.has(d.id)) m.set(d.id, { drop: d, claims: [] });
+      m.get(d.id).claims.push(c);
+    }
     return [...m.values()];
   }, [myClaims]);
+  // The claim number = its place in your overall queue (what the waiver run actually uses): #1 is tried first, across all positions.
+  const claimNo = useMemo(() => new Map(myClaims.map((c, i) => [c.id, i + 1])), [myClaims]);
   const moveIn = (arr, i, dir) => { const n = [...arr]; const j = i + dir; if (j < 0 || j >= n.length) return n; [n[i], n[j]] = [n[j], n[i]]; return n; };
   const saveClaimOrder = (groups) => asTeam('reorderClaims', { order: groups.flatMap(g => g.claims.map(c => c.id)) });
   // Other players at this position you've already queued claims for — their choice lists can be copied to save re-picking.
@@ -425,7 +462,12 @@ function Waivers({ state, games, order, me, asTeam, busy }) {
     if (!drop) return [];
     const ok = new Set(availableAtPos.map(p => p.id));
     const groups = new Map();
-    for (const c of myClaims) { if (c.drop.pos !== drop.pos || c.drop.id === drop.id) continue; if (!groups.has(c.drop.id)) groups.set(c.drop.id, { drop: c.drop, adds: [] }); if (ok.has(c.add.id)) groups.get(c.drop.id).adds.push(c.add); }
+    for (const c of myClaims) {
+      const d = c.drop || { id: 'open:' + c.add.pos, open: true, pos: c.add.pos, name: 'nobody', team: '' };
+      if (d.pos !== drop.pos || d.id === drop.id) continue;
+      if (!groups.has(d.id)) groups.set(d.id, { drop: d, adds: [] });
+      if (ok.has(c.add.id)) groups.get(d.id).adds.push(c.add);
+    }
     return [...groups.values()].filter(g => g.adds.length);
   }, [drop, myClaims, availableAtPos]);
   const lastRun = state.runs[state.runs.length - 1];
@@ -434,19 +476,22 @@ function Waivers({ state, games, order, me, asTeam, busy }) {
 
   return (
     <div className="space-y-3">
-      <Panel title="Waivers" sub={`Processed ${state.config.waiverLabel}. The lowest score picks first. You are currently #${myPrio} of ${order.length}.`}>
-        <div style={{ color: T.muted, fontSize: 13, lineHeight: 1.5 }}>
-          Pick the player you’d drop, then list the players you’d like instead <b style={{ color: T.cream }}>in order of preference</b> (same position). When waivers run you get the first one on your list who’s still available, and the rest are skipped — you never lose the dropped player for nothing. Each team gets one successful claim per pass through the order.
+      <Panel title="Waivers & free agents" sub={`You are currently #${myPrio} of ${order.length} in the waiver order. Next weekly run: ${relTime(nextWeekly)}.`}>
+        <div style={{ color: T.muted, fontSize: 13, lineHeight: 1.55 }}>
+          <div><b style={{ color: T.green }}>Free agent</b> — nobody owns him and his team hasn’t played yet this week. Add him instantly (you drop a player at the same position).</div>
+          <div style={{ marginTop: 4 }}><b style={{ color: T.gold }}>On waivers</b> — his team has started playing this week, <i>or</i> he was just dropped. Put in a claim. Claims for players whose team played are processed at the weekly run (Wednesday 3:00 AM ET), and anyone nobody claims is a free agent after that. A <b style={{ color: T.cream }}>dropped player</b> is on waivers for 24 hours, and claims for him are processed exactly 24 hours after the drop.</div>
+          <div style={{ marginTop: 4 }}>List your choices <b style={{ color: T.cream }}>in order of preference</b> (same position). You get the first one still available and the rest are skipped, so you never lose the player you dropped for nothing. Each team gets one successful claim per pass through the order.</div>
         </div>
       </Panel>
 
-      <Panel title="Your claims" sub={myClaims.length ? 'Grouped by the player you’re dropping. Drag ⠿ to reorder choices within a group, or to reorder the groups.' : undefined}>
+      <Panel title="Your claims" sub={myClaims.length ? 'The # is the order your claims are tried: #1 first, then #2, and so on — across ALL positions. If you’d rather have a new RB than a new WR, put the RB claim first. Grouped by the player you’re dropping; drag ⠿ to reorder.' : undefined}>
         {myClaims.length === 0 && <div style={{ color: T.muted, fontSize: 13 }}>No claims queued.</div>}
         <Sortable ids={claimGroups.map(g => g.drop.id)} disabled={busy} onReorder={(gids) => saveClaimOrder(gids.map(id => claimGroups.find(g => g.drop.id === id)).filter(Boolean))}
           render={(gid, gi, gHandle) => { const g = claimGroups.find(x => x.drop.id === gid); if (!g) return null; return (
           <div style={{ border: `1px solid ${T.line}`, borderRadius: 10, background: T.panel2, margin: '8px 0', padding: '6px 10px' }}>
             <div className="flex items-center justify-between gap-2" style={{ padding: '2px 0 4px' }}>
-              <span style={{ fontSize: 14 }}><span style={{ color: T.red, fontWeight: 800 }}>Dropping:</span> <b>{g.drop.name}</b> <span style={{ color: T.muted, fontSize: 12 }}>{C.POS_LABEL[g.drop.pos]} · {g.drop.team}</span></span>
+              <span style={{ fontSize: 14 }}><span style={{ color: T.red, fontWeight: 800 }}>Dropping:</span> {g.drop.open ? <><b>nobody</b> <span style={{ color: T.muted, fontSize: 12 }}>open {C.POS_LABEL[g.drop.pos]} spot</span></> : <><b>{g.drop.name}</b> <span style={{ color: T.muted, fontSize: 12 }}>{C.POS_LABEL[g.drop.pos]} · {g.drop.team}</span></>}
+                <div style={{ color: T.gold, fontSize: 12, fontWeight: 800 }}>{(() => { const a = claimNo.get(g.claims[0].id), z = claimNo.get(g.claims[g.claims.length - 1].id); return a === z ? `Claim #${a}` : `Claims #${a}–#${z}`; })()}</div></span>
               <span className="flex items-center gap-1">
                 {claimGroups.length > 1 && <>
                   <Btn small kind="ghost" disabled={busy || gi === 0} onClick={() => saveClaimOrder(moveIn(claimGroups, gi, -1))}>↑</Btn>
@@ -454,12 +499,13 @@ function Waivers({ state, games, order, me, asTeam, busy }) {
                   {gHandle}</>}
               </span>
             </div>
-            {g.claims.length > 1 && <div style={{ color: T.muted, fontSize: 11, marginBottom: 2 }}>Your choices for {g.drop.name.split(' ').slice(-1)[0]}, best first — you get the first one still available.</div>}
+            {g.claims.length > 1 && <div style={{ color: T.muted, fontSize: 11, marginBottom: 2 }}>{g.drop.open ? `Each one is added if you still have an open ${C.POS_LABEL[g.drop.pos]} spot when it’s processed, in this order.` : `Your choices for ${g.drop.name.split(' ').slice(-1)[0]}, best first — you get the first one still available.`}</div>}
             <Sortable ids={g.claims.map(c => c.id)} disabled={busy} onReorder={(ids) => saveClaimOrder(claimGroups.map(x => (x === g ? { ...x, claims: ids.map(id => x.claims.find(c => c.id === id)).filter(Boolean) } : x)))}
               render={(id, i, handle) => { const c = g.claims.find(x => x.id === id); if (!c) return null; return (
                 <div className="flex items-center gap-2" style={{ borderTop: i ? `1px solid ${T.line}` : 'none', padding: '7px 0', fontSize: 14 }}>
                   <Btn small kind="red" disabled={busy} onClick={() => asTeam('removeClaim', { claimId: c.id }, 'Claim removed.')}>✕</Btn>
-                  <span style={{ flex: 1, minWidth: 0 }}><b style={{ color: T.gold }}>{i + 1}.</b> <span style={{ color: T.green }}>+ {c.add.name}</span> <span style={{ color: T.muted, fontSize: 12 }}>{c.add.team}</span></span>
+                  <span style={{ flex: 1, minWidth: 0 }}><span style={{ display: 'inline-block', minWidth: 34, textAlign: 'center', marginRight: 6, padding: '1px 6px', borderRadius: 6, background: 'rgba(240,180,41,0.16)', border: `1px solid ${T.gold}`, color: T.gold, fontWeight: 900, fontSize: 14 }}>#{claimNo.get(c.id)}</span><span style={{ color: T.green }}>+ {c.add.name}</span> <span style={{ color: T.muted, fontSize: 12 }}>{c.add.team}</span>
+                    <div style={{ color: T.muted, fontSize: 11 }}>{(() => { const inf = infoOf(c.add); return inf.status === 'waiver' ? `Processed ${relTime(inf.release)}` : `Free agent now — processed at the weekly run (${relTime(nextWeekly)})`; })()}</div></span>
                   <span className="flex items-center gap-1">
                     <Btn small kind="ghost" disabled={busy || i === 0} onClick={() => saveClaimOrder(claimGroups.map(x => (x === g ? { ...x, claims: moveIn(x.claims, i, -1) } : x)))}>↑</Btn>
                     <Btn small kind="ghost" disabled={busy || i === g.claims.length - 1} onClick={() => saveClaimOrder(claimGroups.map(x => (x === g ? { ...x, claims: moveIn(x.claims, i, 1) } : x)))}>↓</Btn>
@@ -471,20 +517,43 @@ function Waivers({ state, games, order, me, asTeam, busy }) {
         ); }} />
       </Panel>
 
-      <Panel title="Add claims" sub="Step 1: who do you drop? Step 2: who do you want — add as many as you like, best choice first.">
+      <Panel title="Just drop a player" sub="Drop someone without adding anyone (for example, a player whose team was eliminated). He goes on waivers for 24 hours and you get an open spot at that position — then add a free agent or put in a claim and choose “drop nobody”.">
         {roster.length === 0 ? <div style={{ color: T.muted }}>Your roster is empty.</div> : (
+          <div className="flex gap-2">
+            <select value={justDrop} onChange={e => setJustDrop(e.target.value)} style={inputStyle}>
+              <option value="">Drop…</option>
+              {C.POSITIONS.flatMap(pos => roster.filter(p => p.pos === pos)).map(p => <option key={p.id} value={p.id}>{C.POS_LABEL[p.pos]} — {p.name} ({p.team})</option>)}
+            </select>
+            <Btn kind="red" disabled={!justDrop || busy} onClick={async () => {
+              const pl = roster.find(p => p.id === justDrop); if (!pl) return;
+              if (!window.confirm(`Drop ${pl.name} (${C.POS_LABEL[pl.pos]}) with no replacement?\n\nHe goes on waivers for 24 hours and you’ll have an open ${C.POS_LABEL[pl.pos]} spot.`)) return;
+              const ok = await asTeam('dropPlayer', { dropId: pl.id }, `${pl.name} dropped.`); if (ok) setJustDrop('');
+            }}>Drop</Btn>
+          </div>
+        )}
+      </Panel>
+
+      <Panel title="Add a player" sub="Step 1: who do you drop (or “drop nobody” if you have an open spot)? Step 2: pick a free agent to add right now, or put in claims for players on waivers.">
+        {roster.length === 0 && !Object.keys(openSp).length ? <div style={{ color: T.muted }}>Your roster is empty.</div> : (
           <div className="space-y-2">
             <select value={dropId} onChange={e => { setDropId(e.target.value); setAdds([]); }} style={inputStyle}>
               <option value="">1 · Drop…</option>
+              {C.POSITIONS.filter(pos => openSp[pos]).map(pos => <option key={'open:' + pos} value={'open:' + pos}>{C.POS_LABEL[pos]} — drop nobody (you have {openSp[pos]} open {C.POS_LABEL[pos]} spot{openSp[pos] === 1 ? '' : 's'})</option>)}
               {C.POSITIONS.flatMap(pos => roster.filter(p => p.pos === pos)).map(p => <option key={p.id} value={p.id}>{C.POS_LABEL[p.pos]} — {p.name} ({p.team})</option>)}
             </select>
             {drop && (
               <>
                 {loading && <div style={{ color: T.muted, fontSize: 12 }}>Loading the NFL player list… {progress.loaded}/{progress.total}</div>}
                 {!loading && missingTeams.length > 0 && <div style={{ color: T.gold, fontSize: 12 }}>Couldn’t load: {missingTeams.join(', ')} <button onClick={retry} className="underline">retry</button></div>}
+                <div style={{ fontSize: 13 }}><span style={{ color: T.red, fontWeight: 800 }}>Dropping:</span> {drop.open ? <>nobody <span style={{ color: T.muted, fontSize: 12 }}>(into an open {C.POS_LABEL[drop.pos]} spot)</span></> : <>{drop.name} <span style={{ color: T.muted, fontSize: 12 }}>({C.POS_LABEL[drop.pos]}, {drop.team})</span> <span style={{ color: T.muted, fontSize: 11 }}>— goes on waivers for 24 hours</span></>}</div>
+                <div className="flex gap-2">
+                  {[['free', `Free agents (${freeAtPos.length})`, T.green], ['waiver', `On waivers (${waitAtPos.length})`, T.gold]].map(([k, label, col]) => (
+                    <button key={k} type="button" onClick={() => setListMode(k)} style={{ flex: 1, padding: '9px 6px', borderRadius: 8, fontWeight: 800, fontSize: 13, border: `2px solid ${listMode === k ? col : T.line}`, background: listMode === k ? 'rgba(255,255,255,0.06)' : 'transparent', color: listMode === k ? col : T.muted }}>{label}</button>
+                  ))}
+                </div>
+                {listMode === 'waiver' && <>
                 <div style={{ border: `1px solid ${T.line}`, borderRadius: 8, padding: '8px 10px', background: T.panel2 }}>
-                  <div style={{ fontSize: 13 }}><span style={{ color: T.red, fontWeight: 800 }}>Dropping:</span> {drop.name} <span style={{ color: T.muted, fontSize: 12 }}>({C.POS_LABEL[drop.pos]}, {drop.team})</span></div>
-                  <div style={{ color: T.muted, fontSize: 12, margin: '6px 0 2px' }}>Your choices, best first:</div>
+                  <div style={{ color: T.muted, fontSize: 12, margin: '0 0 2px' }}>Your choices, best first. {adds.length > 0 && <>They’ll be added to your claims list as #{myClaims.length + 1}{adds.length > 1 ? `–#${myClaims.length + adds.length}` : ''} (or next to your other claims for the same drop) — then drag them where you want them.</>}</div>
                   {adds.length === 0 && <div style={{ color: T.muted, fontSize: 13 }}>None yet — tap players in the list below.</div>}
                   {adds.length > 1 && <div style={{ color: T.muted, fontSize: 12 }}>Drag ⠿ to put them in your order of preference.</div>}
                   <Sortable ids={adds.map(p => p.id)} onReorder={(order) => setAdds(a => order.map(id => a.find(x => x.id === id)).filter(Boolean))} render={(id, i, handle) => { const p = adds.find(x => x.id === id); if (!p) return null; return (
@@ -500,25 +569,33 @@ function Waivers({ state, games, order, me, asTeam, busy }) {
                   ); }} />
                 </div>
                 {copySources.map(g => (
-                  <Btn key={g.drop.id} kind="ghost" onClick={() => copyFrom(g)}>📋 Copy my {g.adds.length} choice{g.adds.length === 1 ? '' : 's'} for {g.drop.name}</Btn>
+                  <Btn key={g.drop.id} kind="ghost" onClick={() => copyFrom(g)}>📋 Copy my {g.adds.length} choice{g.adds.length === 1 ? '' : 's'} {g.drop.open ? `for an open ${C.POS_LABEL[g.drop.pos]} spot` : `for ${g.drop.name}`}</Btn>
                 ))}
+                </>}
                 <div style={{ border: `1px solid ${T.line}`, borderRadius: 8, overflow: 'hidden' }}>
                   <div style={{ padding: '6px 8px', background: T.panel2, borderBottom: `1px solid ${T.line}`, fontSize: 12, color: T.muted }}>
-                    2 · Tap every {C.POS_LABEL[drop.pos]} you’d take in his place ({availableAtPos.length} available, A–Z by last name). You can tap several, then add them all at once.
+                    {listMode === 'free'
+                      ? <>2 · <b style={{ color: T.green }}>Free agents</b> — tap <b style={{ color: T.cream }}>Add now</b> to {drop.open ? 'put one in your open spot right away' : `swap one in for ${drop.name} right away`} ({freeAtPos.length} available, A–Z by last name).</>
+                      : <>2 · <b style={{ color: T.gold }}>On waivers</b> — tap every {C.POS_LABEL[drop.pos]} you’d {drop.open ? 'add' : 'take in his place'} ({waitAtPos.length} on waivers, A–Z by last name). You can tap several, then queue them all at once.</>}
                   </div>
                   <input value={fq} onChange={e => setFq(e.target.value)} placeholder={`Filter ${C.POS_LABEL[drop.pos]}s by name or team…`} style={{ ...inputStyle, borderRadius: 0, border: 'none', borderBottom: `1px solid ${T.line}` }} />
                   <div style={{ maxHeight: 280, overflowY: 'auto' }}>
                     {loading && !availableAtPos.length && <div style={{ padding: 10, color: T.muted, fontSize: 13 }}>Loading players…</div>}
-                    {shown.map(p => { const idx = adds.findIndex(x => x.id === p.id); const on = idx >= 0; return (
+                    {listMode === 'free' && shown.map(p => (
+                      <div key={p.id} className="flex items-center justify-between gap-2 w-full" style={{ padding: '7px 10px', borderBottom: `1px solid ${T.line}`, color: T.cream, fontSize: 14 }}>
+                        <span style={{ minWidth: 0 }}>{p.name} <span style={{ color: T.muted, fontSize: 12 }}>{p.team}</span></span>
+                        <Btn small kind="green" disabled={busy} onClick={() => addFree(p)}>Add now</Btn>
+                      </div>))}
+                    {listMode === 'waiver' && shown.map(p => { const idx = adds.findIndex(x => x.id === p.id); const on = idx >= 0; const inf = infoOf(p); return (
                       <button type="button" key={p.id} onClick={() => toggleAdd(p)} className="flex items-center justify-between w-full text-left" style={{ padding: '9px 10px', borderBottom: `1px solid ${T.line}`, background: on ? 'rgba(67,196,111,0.14)' : 'transparent', color: T.cream, fontSize: 14 }}>
                         <span><span style={{ display: 'inline-block', width: 22, color: on ? T.green : T.muted, fontWeight: 800 }}>{on ? idx + 1 : '＋'}</span>{p.name}</span>
-                        <span style={{ color: T.muted, fontSize: 12 }}>{p.team}</span>
+                        <span style={{ color: T.muted, fontSize: 12, textAlign: 'right' }}>{p.team}<div style={{ fontSize: 11 }}>{inf.release ? `until ${relTime(inf.release)}` : ''}</div></span>
                       </button>); })}
-                    {!loading && shown.length === 0 && <div style={{ padding: 10, color: T.muted, fontSize: 13 }}>No available {C.POS_LABEL[drop.pos]}s match.</div>}
+                    {!loading && shown.length === 0 && <div style={{ padding: 10, color: T.muted, fontSize: 13 }}>{listMode === 'free' ? `No free-agent ${C.POS_LABEL[drop.pos]}s match.` : `No ${C.POS_LABEL[drop.pos]}s on waivers match.`}</div>}
                   </div>
                 </div>
                 <div className="flex gap-2">
-                <Btn disabled={!adds.length || busy} onClick={async () => { const ok = await asTeam('addClaims', { adds, dropId: drop.id }, adds.length === 1 ? 'Claim added to your queue.' : `${adds.length} choices added to your queue.`); if (ok) { setAdds([]); setDropId(''); setFq(''); } }}>{adds.length > 1 ? `Queue these ${adds.length} choices` : 'Add claim'}</Btn>
+                {listMode === 'waiver' && <Btn disabled={!adds.length || busy} onClick={async () => { const ok = await asTeam('addClaims', { adds, dropId: dropArg }, adds.length === 1 ? 'Claim added to your queue.' : `${adds.length} choices added to your queue.`); if (ok) { setAdds([]); setDropId(''); setFq(''); } }}>{adds.length > 1 ? `Queue these ${adds.length} choices` : 'Add claim'}</Btn>}
                   <Btn kind="ghost" disabled={busy} onClick={() => { setAdds([]); setDropId(''); setFq(''); }}>Cancel</Btn>
                 </div>
               </>
@@ -527,6 +604,14 @@ function Waivers({ state, games, order, me, asTeam, busy }) {
         )}
       </Panel>
 
+      {heldDrops.length > 0 && (
+        <Panel title={`Dropped — on 24-hour waivers (${heldDrops.length})`} sub="Anyone dropped is on waivers for 24 hours. Put in a claim; claims run when the 24 hours are up.">
+          <div className="space-y-1" style={{ fontSize: 13 }}>
+            {heldDrops.map(x => <div key={x.player.id} className="flex items-center justify-between gap-2"><span><PosTag pos={x.player.pos} /> {x.player.name} <span style={{ color: T.muted, fontSize: 12 }}>{x.player.team}</span></span><span style={{ color: T.muted, fontSize: 12, marginLeft: 8 }}>claims run {relTime(x.info.release)}</span></div>)}
+          </div>
+        </Panel>
+      )}
+
       <Panel title="Waiver order" sub={C.priorityBasis(state, games) === 'raw' ? 'Lowest total score goes first.' : 'First round only: lowest total ÷ positions that played goes first (fair when some teams are on a bye). After this round it is plain lowest total.'}>
         <div className="flex flex-wrap gap-2" style={{ fontSize: 12 }}>
           {order.map(o => <span key={o.teamId} style={{ background: o.teamId === me.id ? '#26305A' : T.panel2, border: `1px solid ${T.line}`, borderRadius: 999, padding: '3px 10px' }}><b style={{ color: T.gold }}>{o.priority}</b> {nm(o.teamId)}</span>)}
@@ -534,9 +619,9 @@ function Waivers({ state, games, order, me, asTeam, busy }) {
       </Panel>
 
       {lastRun && (
-        <Panel title="Last waiver run" sub={`${fmtWhen(lastRun.ts)} · ${lastRun.won} won · ${lastRun.failed} failed${lastRun.skipped ? ` · ${lastRun.skipped} backups not needed` : ''}${lastRun.undone ? ' · UNDONE' : ''}`}>
+        <Panel title={lastRun.kind === 'drops' ? 'Last 24-hour waiver run' : 'Last waiver run'} sub={`${fmtWhen(lastRun.ts)} · ${lastRun.won} won · ${lastRun.failed} failed${lastRun.skipped ? ` · ${lastRun.skipped} backups not needed` : ''}${lastRun.undone ? ' · UNDONE' : ''}`}>
           <div className="space-y-1" style={{ fontSize: 13 }}>
-            {lastRun.results.map((r, i) => <div key={i}>{r.ok ? '✅' : r.skipped ? '⏭️' : '❌'} <b>{nm(r.teamId)}</b>: +{r.add.name} / −{r.drop.name}{r.reason ? <span style={{ color: T.muted }}> — {r.reason}</span> : null}</div>)}
+            {lastRun.results.map((r, i) => <div key={i}>{r.ok ? '✅' : r.skipped ? '⏭️' : '❌'} <b>{nm(r.teamId)}</b>: +{r.add.name} / {r.drop ? `−${r.drop.name}` : 'no drop'}{r.reason ? <span style={{ color: T.muted }}> — {r.reason}</span> : null}</div>)}
             {lastRun.results.length === 0 && <div style={{ color: T.muted }}>There were no claims.</div>}
           </div>
         </Panel>
@@ -554,7 +639,7 @@ function Trades({ state, games, me, asTeam, busy, prefill, clearPrefill }) {
   // Coming from the Trade Bait tab: open the offer form with that team and player already picked.
   useEffect(() => {
     if (!prefill) return;
-    setToId(prefill.toId); setGive([]); setGet([prefill.getId]);
+    setToId(prefill.toId); setGive([]); setGet([prefill.getId]); setMyDrops([]);
     if (clearPrefill) clearPrefill();
   }, [prefill]);
   const nm = (id) => state.teams.find(t => t.id === id)?.name || '?';
@@ -566,29 +651,45 @@ function Trades({ state, games, me, asTeam, busy, prefill, clearPrefill }) {
   const history = state.trades.filter(t => t.status !== 'pending').slice(-8).reverse();
   const names = (l) => l.map(p => `${p.name} (${C.POS_LABEL[p.pos]})`).join(', ');
   const counts = (ids, list) => C.POSITIONS.map(pos => list.filter(p => ids.includes(p.id) && p.pos === pos).length);
-  const balanced = give.length > 0 && get.length > 0 && counts(give, mine).join() === counts(get, theirs).join();
+  // Uneven trades are fine, but nobody may end up with more players at a position than they have spots for.
+  const [myDrops, setMyDrops] = useState([]);
+  const [accDrops, setAccDrops] = useState({}); // offerId -> ids I'd drop if I accept
+  const draft = { fromTeamId: me.id, toTeamId: toId, give: mine.filter(p => give.includes(p.id)), get: theirs.filter(p => get.includes(p.id)) };
+  const overMe = toId ? C.tradeOverflow(state, draft, 'from') : {};
+  const overThem = toId ? C.tradeOverflow(state, draft, 'to') : {};
+  const dropsOk = (over, ids, roster) => C.POSITIONS.every(pos => ids.filter(id => roster.find(p => p.id === id)?.pos === pos).length === (over[pos] || 0));
+  const balanced = give.length > 0 && get.length > 0 && dropsOk(overMe, myDrops, mine);
 
   return (
     <div className="space-y-3">
       <Panel title="Trades" tone={win.open ? T.green : T.red} sub={win.open ? `OPEN — ${win.reason}` : `CLOSED — ${win.reason}`}>
-        <div style={{ color: T.muted, fontSize: 13 }}>No trade may have a contingency — the trade is at face value. No money can be offered and no post-trade agreements can be made. Each side must send the same number of players at each position.</div>
+        <div style={{ color: T.muted, fontSize: 13 }}>No trade may have a contingency — the trade is at face value. No money can be offered and no post-trade agreements can be made. Trades can be uneven (2 for 1), but nobody may end up over their roster spots — whoever would, drops a player first or names who they’ll drop as part of the trade.</div>
       </Panel>
 
       {incoming.length > 0 && (
         <Panel title="Offers to you" tone={T.gold}>
-          {incoming.map(t => (
+          {incoming.map(t => { const over = C.tradeOverflow(state, t, 'to'); const sel = accDrops[t.id] || []; const myRoster = C.currentRoster(state, me.id); const ok = dropsOk(over, sel, myRoster); return (
             <div key={t.id} style={{ padding: '8px 0', borderTop: `1px solid ${T.line}`, fontSize: 14 }}>
               <b>{nm(t.fromTeamId)}</b> offers <span style={{ color: T.green }}>{names(t.give)}</span> for your <span style={{ color: T.red }}>{names(t.get)}</span>
-              <div className="flex gap-2 mt-2"><Btn kind="green" small disabled={busy || !win.open} onClick={() => asTeam('respondTrade', { tradeId: t.id, response: 'accept' }, 'Trade accepted!')}>Accept</Btn><Btn kind="ghost" small disabled={busy} onClick={() => asTeam('respondTrade', { tradeId: t.id, response: 'decline' }, 'Declined.')}>Decline</Btn></div>
+              {(t.fromDrops || []).length > 0 && <div style={{ color: T.muted, fontSize: 12 }}>{nm(t.fromTeamId)} drops {names(t.fromDrops)} as part of the trade.</div>}
+              {Object.keys(over).length > 0 && (
+                <div style={{ border: `1px solid ${T.gold}`, borderRadius: 8, padding: '8px 10px', background: T.panel2, marginTop: 6 }}>
+                  <div style={{ color: T.gold, fontSize: 13, fontWeight: 800 }}>You’d be over the roster limit</div>
+                  <div style={{ color: T.muted, fontSize: 12, margin: '2px 0 6px' }}>Choose who you’ll drop if you accept ({Object.entries(over).map(([pos, n]) => `${n} ${C.POS_LABEL[pos]}`).join(', ')}). They go on waivers for 24 hours.</div>
+                  {myRoster.filter(p => over[p.pos] && !t.get.some(g => g.id === p.id)).map(p => (
+                    <label key={p.id} className="flex items-center gap-2" style={{ padding: '4px 0', fontSize: 14 }}><input type="checkbox" checked={sel.includes(p.id)} onChange={() => setAccDrops(a => ({ ...a, [t.id]: sel.includes(p.id) ? sel.filter(x => x !== p.id) : [...sel, p.id] }))} /><PosTag pos={p.pos} /> {p.name} <span style={{ color: T.muted, fontSize: 12 }}>{p.team}</span></label>))}
+                </div>
+              )}
+              <div className="flex gap-2 mt-2"><Btn kind="green" small disabled={busy || !win.open || !ok} onClick={() => asTeam('respondTrade', { tradeId: t.id, response: 'accept', dropIds: sel }, 'Trade accepted!')}>Accept</Btn><Btn kind="ghost" small disabled={busy} onClick={() => asTeam('respondTrade', { tradeId: t.id, response: 'decline' }, 'Declined.')}>Decline</Btn></div>
             </div>
-          ))}
+          ); })}
         </Panel>
       )}
       {outgoing.length > 0 && (
         <Panel title="Your open offers">
           {outgoing.map(t => (
             <div key={t.id} className="flex items-center justify-between gap-2" style={{ padding: '6px 0', fontSize: 14 }}>
-              <span>To <b>{nm(t.toTeamId)}</b>: {names(t.give)} ⇄ {names(t.get)}</span>
+              <span>To <b>{nm(t.toTeamId)}</b>: {names(t.give)} ⇄ {names(t.get)}{(t.fromDrops || []).length > 0 ? <span style={{ color: T.muted, fontSize: 12 }}> (you drop {names(t.fromDrops)})</span> : null}</span>
               <Btn small kind="ghost" disabled={busy} onClick={() => asTeam('respondTrade', { tradeId: t.id, response: 'cancel' }, 'Offer cancelled.')}>Cancel</Btn>
             </div>
           ))}
@@ -597,7 +698,7 @@ function Trades({ state, games, me, asTeam, busy, prefill, clearPrefill }) {
 
       <Panel title="Offer a trade">
         <div className="space-y-3">
-          <select value={toId} onChange={e => { setToId(e.target.value); setGet([]); }} style={inputStyle}>
+          <select value={toId} onChange={e => { setToId(e.target.value); setGet([]); setMyDrops([]); }} style={inputStyle}>
             <option value="">Trade with…</option>
             {state.teams.filter(t => t.id !== me.id).map(t => <option key={t.id} value={t.id}>{t.name}</option>)}
           </select>
@@ -605,14 +706,23 @@ function Trades({ state, games, me, asTeam, busy, prefill, clearPrefill }) {
             <div className="grid gap-3 sm:grid-cols-2">
               <div><div style={{ color: T.muted, fontSize: 12, marginBottom: 4 }}>You send</div>
                 {C.POSITIONS.flatMap(pos => mine.filter(p => p.pos === pos)).map(p => (
-                  <label key={p.id} className="flex items-center gap-2" style={{ padding: '4px 0', fontSize: 14 }}><input type="checkbox" checked={give.includes(p.id)} onChange={() => toggle(give, setGive, p.id)} /><PosTag pos={p.pos} /> {p.name}</label>))}</div>
+                  <label key={p.id} className="flex items-center gap-2" style={{ padding: '4px 0', fontSize: 14 }}><input type="checkbox" checked={give.includes(p.id)} onChange={() => { toggle(give, setGive, p.id); setMyDrops([]); }} /><PosTag pos={p.pos} /> {p.name}</label>))}</div>
               <div><div style={{ color: T.muted, fontSize: 12, marginBottom: 4 }}>You get</div>
                 {C.POSITIONS.flatMap(pos => theirs.filter(p => p.pos === pos)).map(p => (
-                  <label key={p.id} className="flex items-center gap-2" style={{ padding: '4px 0', fontSize: 14 }}><input type="checkbox" checked={get.includes(p.id)} onChange={() => toggle(get, setGet, p.id)} /><PosTag pos={p.pos} /> {p.name}</label>))}</div>
+                  <label key={p.id} className="flex items-center gap-2" style={{ padding: '4px 0', fontSize: 14 }}><input type="checkbox" checked={get.includes(p.id)} onChange={() => { toggle(get, setGet, p.id); setMyDrops([]); }} /><PosTag pos={p.pos} /> {p.name}</label>))}</div>
             </div>
           )}
-          {toId && !balanced && (give.length > 0 || get.length > 0) && <div style={{ color: T.gold, fontSize: 12 }}>Each side must send the same number of players at each position.</div>}
-          <Btn disabled={!balanced || busy || !win.open} onClick={async () => { const ok = await asTeam('proposeTrade', { toTeamId: toId, giveIds: give, getIds: get }, 'Offer sent.'); if (ok) { setGive([]); setGet([]); } }}>Send offer</Btn>
+          {toId && Object.keys(overMe).length > 0 && (
+            <div style={{ border: `1px solid ${T.gold}`, borderRadius: 8, padding: '8px 10px', background: T.panel2 }}>
+              <div style={{ color: T.gold, fontSize: 13, fontWeight: 800 }}>You’d be over the roster limit</div>
+              <div style={{ color: T.muted, fontSize: 12, margin: '2px 0 6px' }}>Choose who you’ll drop as part of this trade ({Object.entries(overMe).map(([pos, n]) => `${n} ${C.POS_LABEL[pos]}`).join(', ')}). They go on waivers for 24 hours. (Or drop someone on the Waivers tab first.)</div>
+              {mine.filter(p => overMe[p.pos] && !give.includes(p.id)).map(p => (
+                <label key={p.id} className="flex items-center gap-2" style={{ padding: '4px 0', fontSize: 14 }}><input type="checkbox" checked={myDrops.includes(p.id)} onChange={() => toggle(myDrops, setMyDrops, p.id)} /><PosTag pos={p.pos} /> {p.name} <span style={{ color: T.muted, fontSize: 12 }}>{p.team}</span></label>))}
+            </div>
+          )}
+          {toId && Object.keys(overThem).length > 0 && <div style={{ color: T.muted, fontSize: 12 }}>That would put {nm(toId)} over the limit at {Object.keys(overThem).map(pos => C.POS_LABEL[pos]).join(', ')} — they’ll choose who to drop when they accept.</div>}
+          {toId && give.length > 0 && get.length > 0 && !balanced && Object.keys(overMe).length > 0 && <div style={{ color: T.gold, fontSize: 12 }}>Pick exactly the number of players to drop shown above.</div>}
+          <Btn disabled={!balanced || busy || !win.open} onClick={async () => { const ok = await asTeam('proposeTrade', { toTeamId: toId, giveIds: give, getIds: get, dropIds: myDrops }, 'Offer sent.'); if (ok) { setGive([]); setGet([]); setMyDrops([]); } }}>Send offer</Btn>
         </div>
       </Panel>
 

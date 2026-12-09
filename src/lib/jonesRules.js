@@ -2,7 +2,7 @@
 export const JONES_RULES = [
   {
     heading: 'Your roster',
-    body: ['8 spots: QB, RB, RB, WR, WR, TE, K, D/ST. There is no bench.'],
+    body: ['8 spots: QB, RB, RB, WR, WR, TE, K, D/ST. There is no bench, so you can never have more players at a position than you have spots. You can have an open spot (for example after dropping a player whose team was eliminated) and fill it later.'],
   },
   {
     heading: 'Scoring (full points — no decimals)',
@@ -25,18 +25,20 @@ export const JONES_RULES = [
     ],
   },
   {
-    heading: 'Waivers — every Wednesday',
+    heading: 'Free agents & waivers',
     body: [
-      'Waivers are processed Wednesday at 3:00 AM ET. Any player who was not drafted, or who was dropped, can be claimed. Every claim is an add + a drop of the same position (rosters have exact spots).',
-      'You can queue as many claims as you like and rank them. The lowest score picks first, then the next lowest, and so on. Each pass through the order, every team gets one successful claim (its highest-ranked claim that is still available), and passes repeat until everyone’s claims are used up.',
-      'Backup choices: you can list several players you’d like in place of the same dropped player, best choice first. You get the first one still available; once you land one, your remaining choices for that same drop are skipped, so you only ever lose the player you dropped if you actually get someone back.',
+      'Free agent: any player nobody owns whose NFL team has not started playing yet this week. You can add a free agent instantly — you drop a player of the same position (rosters have exact spots), and the add happens right away.',
+      'On waivers: once a player’s NFL team starts playing in a given week, he goes on waivers. He stays there until the weekly waiver run on Wednesday at 3:00 AM ET. Anyone nobody claims at that run becomes a free agent again — until his team plays again.',
+      'Dropped players: any player you drop (by a free add or by winning a claim) goes on waivers for 24 hours. Claims for him are processed exactly 24 hours after he was dropped. If his team has already played that week, he stays on waivers until Wednesday’s run instead.',
+      'A claim is an add + a drop of the same position — or an add that drops nobody, as long as you have an open spot at that position when the claim is processed. You can also just drop a player with no add. You can queue as many claims as you like and rank them. The lowest score picks first, then the next lowest, and so on. Each pass through the order, every team gets one successful claim (its highest-ranked claim that is still available), and passes repeat until everyone’s claims are used up.',
+      'Backup choices: you can list several players you’d like in place of the same dropped player, best choice first. You get the first one still available; once you land one, your remaining choices for that same drop are skipped, so you only ever lose the player you dropped if you actually get someone back. A backup waits for your better choices to be settled first — for example, if your first choice is on waivers until Wednesday, a backup whose 24 hours end sooner still waits for that Wednesday run.',
       'First round only (Wild Card weekend): because some teams are on a bye, “lowest score” is measured as your total divided by the number of your positions that played, so the order is fair. For example, 80 points from 8 positions (10.0 each) picks ahead of 79 points from 7 positions (11.3 each). Every round after that, the order is simply the lowest total first. Ties go to the team with fewer positions played, then to the league’s tiebreak order.',
     ],
   },
   {
     heading: 'Trades',
     body: [
-      'Trades open right after the last game of the week and stay open until the next round kicks off. One team offers, the other accepts or declines. Both teams must send the same number of players at each position.',
+      'Trades open right after the last game of the week and stay open until the next round kicks off. One team offers, the other accepts or declines. Trades can be uneven (2 for 1), but nobody may end up with more players at a position than they have spots for. Whoever would go over drops a player before the trade, or names who they will drop as part of the trade (the proposer when making the offer, the other team when accepting). Players dropped that way go on 24-hour waivers like any other drop.',
       'No trade may have a contingency — the trade is at face value. No money can be offered and no post-trade agreements can be made.',
     ],
   },

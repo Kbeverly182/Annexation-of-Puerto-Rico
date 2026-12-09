@@ -35,6 +35,29 @@ const needAllowed = (state, p) => {
   const allowed = C.allowedTeams(state);
   if (allowed && !allowed.includes(p.team)) bad(`${p.name} (${p.team}) is not part of this league — only players from ${allowed.join(', ')} can be used.`);
 };
+// A claim only makes sense for someone who is on waivers right now; a free agent is simply added.
+const needWaiver = (state, games, p, ctx) => {
+  const info = C.waiverInfoFor(ctx || C.waiverCtx(state, games, Date.now()), p);
+  if (info.status !== 'waiver') bad(`${p.name} is a free agent right now — add him directly (no claim needed). Claims are only for players on waivers.`);
+};
+// The player being dropped, or null when the claim drops nobody — which needs an open spot at that position.
+const pickDrop = (state, team, dropId, addPos) => {
+  if (dropId == null || dropId === '') {
+    if (C.openAt(state, team.id, addPos) < 1) bad(`Your roster is full at ${C.POS_LABEL[addPos]} — choose a player to drop (or drop one first, then claim).`);
+    return null;
+  }
+  const drop = C.currentRoster(state, team.id).find(p => p.id === String(dropId));
+  if (!drop) bad('The player you are dropping is not on your roster.');
+  return drop;
+};
+// Keep each team's pending claims grouped by the player being dropped (groups ordered by their best claim). The numbers the
+// screen shows (#1, #2, …) are the real processing order, so they have to match what is displayed.
+const regroupClaims = (state, teamId) => {
+  const list = state.claims.filter(x => x.teamId === teamId && x.status === 'pending').sort((a, b) => a.rank - b.rank);
+  const groups = new Map();
+  for (const c of list) { const k = c.drop ? c.drop.id : 'open:' + c.add.pos; if (!groups.has(k)) groups.set(k, []); groups.get(k).push(c); }
+  [...groups.values()].flat().forEach((c, i) => { c.rank = i + 1; });
+};
 const nameOf = (state, id) => (state.teams.find(t => t.id === id) || {}).name || 'a team';
 const pushFeed = (state, text) => { state.feed = [...(state.feed || []), { ts: Date.now(), text }].slice(-200); };
 
@@ -75,27 +98,28 @@ const actions = {
     if (outAfter) bad(`${add.name}'s team (${add.team}) has been eliminated — pick a player from a team that is still alive.`);
     const owner = C.ownerMap(state).get(add.id);
     if (owner) bad(`${add.name} is already on ${nameOf(state, owner)}.`);
-    const drop = C.currentRoster(state, team.id).find(p => p.id === String(body.dropId));
-    if (!drop) bad('The player you are dropping is not on your roster.');
-    if (drop.pos !== add.pos) bad(`Rosters have exact spots, so you can only swap a ${C.POS_LABEL[drop.pos]} for a ${C.POS_LABEL[drop.pos]}.`);
+    needWaiver(state, games, add);
+    const drop = pickDrop(state, team, body.dropId, add.pos);
+    if (drop && drop.pos !== add.pos) bad(`Rosters have exact spots, so you can only swap a ${C.POS_LABEL[drop.pos]} for a ${C.POS_LABEL[drop.pos]}.`);
     const mine = state.claims.filter(c => c.teamId === team.id && c.status === 'pending');
-    if (mine.some(c => c.add.id === add.id && c.drop.id === drop.id)) bad('You already have that exact claim.');
+    if (mine.some(c => c.add.id === add.id && (c.drop ? c.drop.id : null) === (drop ? drop.id : null))) bad('You already have that exact claim.');
     if (mine.length >= 30) bad('That is a lot of claims — remove some first.');
-    state.claims.push({ id: C.mkId(), teamId: team.id, add, drop, rank: mine.reduce((m, c) => Math.max(m, c.rank), 0) + 1, status: 'pending', createdAt: Date.now() });
+    state.claims.push({ id: C.mkId(), teamId: team.id, add, drop: drop || null, rank: mine.reduce((m, c) => Math.max(m, c.rank), 0) + 1, status: 'pending', createdAt: Date.now() });
+    regroupClaims(state, team.id);
     return { state, data: { ok: true } };
   },
   // Several choices for ONE drop, in order of preference: the first one still available wins.
   async addClaims({ state, games, body }) {
     const team = requireTeam(state, body);
-    const drop = C.currentRoster(state, team.id).find(p => p.id === String(body.dropId));
-    if (!drop) bad('The player you are dropping is not on your roster.');
     const list = Array.isArray(body.adds) ? body.adds : [];
+    const drop = body.dropId ? pickDrop(state, team, body.dropId, null) : null; // (no dropId = drop nobody; each add is checked below)
     if (!list.length) bad('Pick at least one player to add.');
     if (list.length > 15) bad('That is too many choices for one player — 15 max.');
     const mine = state.claims.filter(c => c.teamId === team.id && c.status === 'pending');
     if (mine.length + list.length > 30) bad('That is a lot of claims — remove some first.');
     const elim = C.eliminations(state, games);
     const owners = C.ownerMap(state);
+    const wctx = C.waiverCtx(state, games, Date.now());
     const seen = new Set();
     let rank = mine.reduce((m, c) => Math.max(m, c.rank), 0);
     const made = [];
@@ -105,14 +129,49 @@ const actions = {
       if (elim[C.fixAbbr(add.team)]) bad(`${add.name}'s team (${add.team}) has been eliminated — pick a player from a team that is still alive.`);
       const owner = owners.get(add.id);
       if (owner) bad(`${add.name} is already on ${nameOf(state, owner)}.`);
-      if (drop.pos !== add.pos) bad(`Rosters have exact spots, so you can only swap a ${C.POS_LABEL[drop.pos]} for a ${C.POS_LABEL[drop.pos]}.`);
-      if (seen.has(add.id) || mine.some(c => c.add.id === add.id && c.drop.id === drop.id)) continue;
+      needWaiver(state, games, add, wctx);
+      if (drop && drop.pos !== add.pos) bad(`Rosters have exact spots, so you can only swap a ${C.POS_LABEL[drop.pos]} for a ${C.POS_LABEL[drop.pos]}.`);
+      if (!drop && C.openAt(state, team.id, add.pos) < 1) bad(`Your roster is full at ${C.POS_LABEL[add.pos]} — choose a player to drop (or drop one first, then claim).`);
+      if (seen.has(add.id) || mine.some(c => c.add.id === add.id && (c.drop ? c.drop.id : null) === (drop ? drop.id : null))) continue;
       seen.add(add.id);
-      made.push({ id: C.mkId(), teamId: team.id, add, drop, rank: ++rank, status: 'pending', createdAt: Date.now() });
+      made.push({ id: C.mkId(), teamId: team.id, add, drop: drop || null, rank: ++rank, status: 'pending', createdAt: Date.now() });
     }
     if (!made.length) bad('You already have those claims.');
     state.claims.push(...made);
+    regroupClaims(state, team.id);
     return { state, data: { ok: true, added: made.length } };
+  },
+  // Instant add of a FREE AGENT (not on waivers). The dropped player goes on waivers for 24 hours.
+  async freeAdd({ state, games, body }) {
+    const team = requireTeam(state, body);
+    const add = cleanPlayer(body.add);
+    needAllowed(state, add);
+    if (C.eliminations(state, games)[C.fixAbbr(add.team)]) bad(`${add.name}'s team (${add.team}) has been eliminated — pick a player from a team that is still alive.`);
+    const owner = C.ownerMap(state).get(add.id);
+    if (owner) bad(`${add.name} is already on ${nameOf(state, owner)}.`);
+    const now = Date.now();
+    const info = C.waiverInfo(state, games, add, now);
+    if (info.status !== 'free') bad(`${add.name} is on waivers until ${new Date(info.release).toLocaleString('en-US', { timeZone: 'America/New_York', weekday: 'short', hour: 'numeric', minute: '2-digit' })} ET — put in a claim instead.`);
+    const drop = pickDrop(state, team, body.dropId, add.pos);
+    if (drop && drop.pos !== add.pos) bad(`Rosters have exact spots, so you can only swap a ${C.POS_LABEL[drop.pos]} for a ${C.POS_LABEL[drop.pos]}.`);
+    if (drop) state.rosterLog.push({ ts: now, teamId: team.id, type: 'drop', player: drop, source: 'free' });
+    state.rosterLog.push({ ts: now, teamId: team.id, type: 'add', player: add, source: 'free' });
+    // Claims that were built around the player who just left are no longer needed.
+    if (drop) state.claims.forEach(c => { if (c.status === 'pending' && c.teamId === team.id && c.drop && c.drop.id === drop.id) { c.status = 'skipped'; c.reason = `Not needed — you dropped ${drop.name} for ${add.name}`; } });
+    pushFeed(state, drop
+      ? `${team.name} added free agent ${add.name} (${C.POS_LABEL[add.pos]}) and dropped ${drop.name}, who is on waivers for 24 hours.`
+      : `${team.name} added free agent ${add.name} (${C.POS_LABEL[add.pos]}) into an open spot.`);
+    return { state, data: { ok: true, added: add.name } };
+  },
+  // Just drop a player (no add). He goes on waivers for 24 hours and you have an open spot at that position.
+  async dropPlayer({ state, body }) {
+    const team = requireTeam(state, body);
+    const drop = C.currentRoster(state, team.id).find(p => p.id === String(body.dropId));
+    if (!drop) bad('That player is not on your roster.');
+    state.rosterLog.push({ ts: Date.now(), teamId: team.id, type: 'drop', player: drop, source: 'free' });
+    state.claims.forEach(c => { if (c.status === 'pending' && c.teamId === team.id && c.drop && c.drop.id === drop.id) { c.status = 'skipped'; c.reason = `Not needed — you dropped ${drop.name}`; } });
+    pushFeed(state, `${team.name} dropped ${drop.name} (${C.POS_LABEL[drop.pos]}). He is on waivers for 24 hours.`);
+    return { state, data: { ok: true, dropped: drop.name } };
   },
   async removeClaim({ state, body }) {
     const team = requireTeam(state, body);
@@ -120,6 +179,7 @@ const actions = {
     if (!c) bad('Claim not found.');
     c.status = 'cancelled';
     state.claims.filter(x => x.teamId === team.id && x.status === 'pending').sort((a, b) => a.rank - b.rank).forEach((x, i) => { x.rank = i + 1; });
+    regroupClaims(state, team.id);
     return { state, data: { ok: true } };
   },
   async reorderClaims({ state, body }) {
@@ -152,9 +212,13 @@ const actions = {
     const mine = C.currentRoster(state, team.id), theirs = C.currentRoster(state, other.id);
     const give = (body.giveIds || []).map(id => mine.find(p => p.id === String(id))).filter(Boolean);
     const get = (body.getIds || []).map(id => theirs.find(p => p.id === String(id))).filter(Boolean);
-    const trade = { id: C.mkId(), fromTeamId: team.id, toTeamId: other.id, give, get, status: 'pending', createdAt: Date.now() };
+    // Players the proposer will drop as part of the trade (needed when a 2-for-1 would put them over the roster limit).
+    const fromDrops = (body.dropIds || []).map(id => mine.find(p => p.id === String(id))).filter(Boolean);
+    const trade = { id: C.mkId(), fromTeamId: team.id, toTeamId: other.id, give, get, fromDrops, toDrops: [], status: 'pending', createdAt: Date.now() };
     const err = C.validateTrade(state, trade);
     if (err) bad(err);
+    const fit = C.tradeFitError(state, trade, 'from');
+    if (fit) bad(fit);
     if (state.trades.filter(t => t.status === 'pending' && t.fromTeamId === team.id).length >= 10) bad('You have too many open trade offers.');
     state.trades.push(trade);
     return { state, data: { ok: true } };
@@ -204,12 +268,20 @@ const actions = {
     if (body.response !== 'accept') bad('Unknown response.');
     const win = C.tradeWindow(state, games);
     if (!win.open) bad(`Trades are closed. ${win.reason}`);
+    // Whoever accepts names who they drop if the trade would put them over a position's limit.
+    const mineNow = C.currentRoster(state, team.id);
+    t.toDrops = (body.dropIds || []).map(id => mineNow.find(p => p.id === String(id))).filter(Boolean);
     const err = C.validateTrade(state, t);
     if (err) { t.status = 'void'; t.resolvedAt = Date.now(); return { state, data: { ok: false, error: `Trade voided: ${err}` } }; }
+    const fitFrom = C.tradeFitError(state, t, 'from');
+    if (fitFrom) { t.status = 'void'; t.resolvedAt = Date.now(); return { state, data: { ok: false, error: `Trade voided: ${fitFrom}` } }; }
+    const fitTo = C.tradeFitError(state, t, 'to');
+    if (fitTo) bad(fitTo);
     const next = C.executeTrade(state, t, Date.now());
     const tt = next.trades.find(x => x.id === t.id);
     tt.status = 'accepted'; tt.resolvedAt = Date.now();
-    pushFeed(next, `Trade: ${nameOf(next, t.fromTeamId)} sends ${t.give.map(p => p.name).join(', ')} to ${nameOf(next, t.toTeamId)} for ${t.get.map(p => p.name).join(', ')}.`);
+    const dropNote = [...(t.fromDrops || []).map(p => `${nameOf(next, t.fromTeamId)} drops ${p.name}`), ...(t.toDrops || []).map(p => `${nameOf(next, t.toTeamId)} drops ${p.name}`)];
+    pushFeed(next, `Trade: ${nameOf(next, t.fromTeamId)} sends ${t.give.map(p => p.name).join(', ')} to ${nameOf(next, t.toTeamId)} for ${t.get.map(p => p.name).join(', ')}.${dropNote.length ? ' ' + dropNote.join('; ') + ' (on 24-hour waivers).' : ''}`);
     return { state: next, data: { ok: true } };
   },
 
@@ -296,7 +368,8 @@ const actions = {
     await requireAdmin(body);
     try { await syncOne(pool); } catch (e) { /* use whatever stats we have */ }
     const fresh = (await kv.get(jonesKeys(pool).games)) || games;
-    const { state: next, run } = C.processWaivers(state, fresh, Date.now());
+    // The commissioner's button is the Wednesday run on demand; "everything" also ignores the 24-hour waiting periods (for testing).
+    const { state: next, run } = C.processWaivers(state, fresh, Date.now(), { weekly: true, all: !!body.everything, record: true });
     return { state: next, data: { ok: true, won: run.won, failed: run.failed } };
   },
   async adminUndoWaivers({ state, body }) {

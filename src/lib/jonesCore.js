@@ -62,6 +62,11 @@ export function migrateState(state) {
     if (state.config.priorityMode === 'avg' || !state.config.priorityMode) state.config.priorityMode = 'auto';
     state.config.priorityV = 1;
   }
+  if (state && state.lastWeekly == null) { // waiver clock: when the last weekly (Wednesday) run and the last "something was due" run happened
+    const last = [...(state.runs || [])].reverse().find(r => !r.undone);
+    state.lastWeekly = last ? last.ts : 0;
+    state.lastDue = state.lastWeekly;
+  }
   if (state && state.pool === 'beta' && state.config && state.config.betaPoolV !== BETA_POOL_VERSION) {
     state.config.allowedTeams = [...BETA_TEAMS];
     state.config.eliminateAfter = [...BETA_ELIMINATE_AFTER];
@@ -142,6 +147,10 @@ export function ownerMap(state) {
   for (const t of state.teams || []) for (const p of currentRoster(state, t.id)) m.set(p.id, t.id);
   return m;
 }
+
+// Open spots: rosters have exact spots (QB1 RB2 WR2 TE1 K1 D/ST1) but may be short after a drop. How many are free at a position?
+export const openAt = (state, teamId, pos) => Math.max(0, (SLOT_COUNTS[pos] || 0) - currentRoster(state, teamId).filter(p => p.pos === pos).length);
+export const openSpots = (state, teamId) => Object.fromEntries(POSITIONS.map(pos => [pos, openAt(state, teamId, pos)]).filter(([, n]) => n > 0));
 
 export function rosterProblems(players) {
   const counts = {};
@@ -291,11 +300,108 @@ export function priorityOrder(state, standings, games, now = Date.now()) {
     .map((x, i) => ({ ...x, priority: i + 1 }));
 }
 
+// ---------- Waiver status: who is a free agent and who is on waivers ----------
+// Rules:
+//  * An unowned player goes ON WAIVERS the moment his NFL team kicks off, and stays there until the weekly run
+//    (Wednesday 3:00 AM ET) has processed the claims. After that run, anyone nobody got is a FREE AGENT (add him instantly)
+//    — until his team kicks off again.
+//  * A player who is DROPPED is on waivers for 24 hours; the claims for him are processed 24 hours after the drop.
+//    If his team has already kicked off this week he stays on waivers until Wednesday instead (whichever is later).
+export const WAIVER_HOURS = 24;
+const HOUR = 3600e3, DAY = 24 * HOUR;
+const HOLD_SOURCES = new Set(['waiver', 'free', 'tradedrop']); // drops that start a 24-hour hold (admin edits and trades don't)
+
+const etWall = (ms) => {
+  const parts = new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', hourCycle: 'h23' }).formatToParts(new Date(ms));
+  const g = (t) => Number(parts.find(p => p.type === t).value);
+  return { y: g('year'), m: g('month'), d: g('day'), h: g('hour') };
+};
+const etInstant = (y, m, d, h) => { // the moment it is h:00 on that calendar day in New York
+  for (const off of [4, 5]) { const t = Date.UTC(y, m - 1, d, h + off); const w = etWall(t); if (w.h === h && w.d === d) return t; }
+  return Date.UTC(y, m - 1, d, h + 5);
+};
+// Wednesday 3:00 AM Eastern: the latest one at or before `ms`, and the first one after it.
+export function wedBoundaryAtOrBefore(ms) {
+  const w = etWall(ms);
+  for (let k = 0; k < 15; k++) {
+    const c = new Date(Date.UTC(w.y, w.m - 1, w.d - k));
+    if (c.getUTCDay() !== 3) continue;
+    const t = etInstant(c.getUTCFullYear(), c.getUTCMonth() + 1, c.getUTCDate(), 3);
+    if (t <= ms) return t;
+  }
+  return 0;
+}
+export function wedBoundaryAfter(ms) {
+  const b = wedBoundaryAtOrBefore(ms);
+  const w = etWall(b + 12 * HOUR);
+  const c = new Date(Date.UTC(w.y, w.m - 1, w.d + 7));
+  return etInstant(c.getUTCFullYear(), c.getUTCMonth() + 1, c.getUTCDate(), 3);
+}
+
+// Everything needed to answer "is this player free or on waivers?" quickly for many players.
+export function waiverCtx(state, games, now = Date.now()) {
+  const drops = new Map(); // playerId -> time of the latest drop that starts a hold
+  for (const e of state.rosterLog || []) if (e.type === 'drop' && HOLD_SOURCES.has(e.source)) drops.set(e.player.id, Math.max(drops.get(e.player.id) || 0, e.ts));
+  const lastKick = {}; // NFL team -> latest kickoff that has already happened
+  for (const g of Object.values(games || {})) {
+    const t = Date.parse(g?.kickoff);
+    if (!g || !t || t > now) continue;
+    for (const ab of [g.home, g.away]) if (ab) lastKick[ab] = Math.max(lastKick[ab] || 0, t);
+  }
+  const cleared = state.lastDue || 0;
+  const winStart = Math.max(state.lastWeekly || 0, wedBoundaryAtOrBefore(now) - 7 * DAY);
+  return { now, drops, lastKick, cleared, winStart };
+}
+// -> { status:'free' } or { status:'waiver', release, kickRelease, dropRelease } (release = when claims for him are processed)
+export function waiverInfoFor(ctx, p) {
+  const k = ctx.lastKick[fixAbbr(p.team)];
+  const kickRelease = k && k > ctx.winStart ? wedBoundaryAfter(k) : null;
+  const d = ctx.drops.get(p.id);
+  const dropRelease = d && d + WAIVER_HOURS * HOUR > ctx.cleared ? d + WAIVER_HOURS * HOUR : null;
+  if (kickRelease == null && dropRelease == null) return { status: 'free' };
+  return { status: 'waiver', release: Math.max(kickRelease || 0, dropRelease || 0), kickRelease, dropRelease };
+}
+export const waiverInfo = (state, games, p, now = Date.now()) => waiverInfoFor(waiverCtx(state, games, now), p);
+
+// Is a pending claim ready to be processed? weekly = the Wednesday run (weekend kickoffs count as done); all = commissioner "everything now".
+function claimDue(ctx, c, opts = {}) {
+  const info = waiverInfoFor(ctx, c.add);
+  if (info.status === 'free') return !!(opts.weekly || opts.all); // an old claim on someone who is a free agent: handled in the weekly run
+  const kickOk = info.kickRelease == null || opts.weekly || opts.all || info.kickRelease <= ctx.now;
+  const dropOk = info.dropRelease == null || opts.all || info.dropRelease <= ctx.now;
+  return kickOk && dropOk;
+}
+
+// The pending claims that take part in a run: due claims (or claims on someone who is already owned — those just fail),
+// except that a claim WAITS while a better-ranked choice for the same dropped player hasn't had its turn yet
+// ("you get the first one still available", so your first choice is settled before a backup can take your spot).
+function claimsForRun(state, ctx, opts, ownerIds) {
+  const pending = (state.claims || []).filter(c => c.status === 'pending');
+  const ready = new Set(pending.filter(c => ownerIds.has(c.add.id) || claimDue(ctx, c, opts)));
+  return pending.filter(c => ready.has(c) && !pending.some(o => o !== c && c.drop && o.drop && o.teamId === c.teamId && o.drop.id === c.drop.id && o.rank < c.rank && !ready.has(o)));
+}
+
+// What does the automatic runner need to do right now?
+//   weekly   — it is past Wednesday 3 AM ET and this week's run hasn't happened yet
+//   holdsDue — some 24-hour drop window has ended and hasn't been processed yet
+export function waiverPlan(state, games, now = Date.now()) {
+  const weekly = (state.teams || []).length > 0 && (state.lastWeekly || 0) < wedBoundaryAtOrBefore(now);
+  const ctx = waiverCtx(state, games, now);
+  let holdsDue = 0;
+  for (const d of ctx.drops.values()) { const rel = d + WAIVER_HOURS * HOUR; if (rel <= now && rel > ctx.cleared) holdsDue++; }
+  const dueClaims = claimsForRun(state, ctx, {}, ownerMap(state)).length;
+  return { weekly, holdsDue, dueClaims, run: weekly || holdsDue > 0 || dueClaims > 0 };
+}
+// Next moment the weekly run happens.
+export const nextWeeklyRun = (now = Date.now()) => wedBoundaryAfter(now);
+
 // ---------- Waiver processing ----------
-// Claims are processed in passes: in each pass, every team (in priority order) gets ONE successful claim —
-// its highest-ranked claim that is still valid. Invalid claims are marked failed with a reason. This is the
-// "first pick, and so on" order from the rules without letting the top team take everything at once.
-export function processWaivers(state, games, now = Date.now()) {
+// Claims are processed in passes: in each pass, every team (in priority order) gets ONE successful claim — its highest-ranked
+// claim that is still valid. Invalid claims are marked failed with a reason. This is the "first pick, and so on" order from
+// the rules without letting the top team take everything at once.
+// Only claims that are DUE take part (see claimDue): a claim for someone whose 24-hour window hasn't ended waits for its own run.
+// opts: { weekly } the Wednesday run · { all } commissioner: everything now, ignoring the waiting periods · { record } keep an empty run in the log
+export function processWaivers(state, games, now = Date.now(), opts = {}) {
   const next = JSON.parse(JSON.stringify(state));
   const standings = computeStandings(next, games, now);
   const elim = eliminations(next, games);
@@ -307,9 +413,11 @@ export function processWaivers(state, games, now = Date.now()) {
     rosters[t.id] = new Map(currentRoster(next, t.id).map(p => [p.id, p]));
     for (const p of rosters[t.id].values()) owned.set(p.id, t.id);
   }
+  const ctx = waiverCtx(next, games, now);
   const teamName = (id) => next.teams.find(t => t.id === id)?.name || 'another team';
   const queues = {};
-  for (const c of next.claims) if (c.status === 'pending') (queues[c.teamId] = queues[c.teamId] || []).push(c);
+  const queued = new Set();
+  for (const c of claimsForRun(next, ctx, opts, owned)) { (queues[c.teamId] = queues[c.teamId] || []).push(c); queued.add(c); }
   Object.values(queues).forEach(q => q.sort((a, b) => a.rank - b.rank));
 
   const results = [];
@@ -323,32 +431,53 @@ export function processWaivers(state, games, now = Date.now()) {
       const q = queues[o.teamId];
       while (q && q.length) {
         const c = q.shift();
-        if (!rosters[c.teamId].has(c.drop.id) && wonDrops.has(c.teamId + ':' + c.drop.id)) { skip(c, `Not needed — you already got a higher choice in place of ${c.drop.name}`); continue; }
-        if (!rosters[c.teamId].has(c.drop.id)) { fail(c, `${c.drop.name} is no longer on your roster`); continue; }
-        if (c.add.pos !== c.drop.pos) { fail(c, 'Position mismatch'); continue; }
+        if (c.drop) {
+          if (!rosters[c.teamId].has(c.drop.id) && wonDrops.has(c.teamId + ':' + c.drop.id)) { skip(c, `Not needed — you already got a higher choice in place of ${c.drop.name}`); continue; }
+          if (!rosters[c.teamId].has(c.drop.id)) { fail(c, `${c.drop.name} is no longer on your roster`); continue; }
+          if (c.add.pos !== c.drop.pos) { fail(c, 'Position mismatch'); continue; }
+        } else if ([...rosters[c.teamId].values()].filter(p => p.pos === c.add.pos).length >= (SLOT_COUNTS[c.add.pos] || 0)) {
+          fail(c, `No open ${POS_LABEL[c.add.pos]} spot on your roster (this claim drops nobody)`); continue;
+        }
         if (elim[fixAbbr(c.add.team)]) { fail(c, `${c.add.name}'s team (${c.add.team}) has been eliminated`); continue; }
         if (owned.has(c.add.id)) {
           const who = owned.get(c.add.id);
-          fail(c, who === '__released__' ? `${c.add.name} was just dropped — available next run` : `${c.add.name} went to ${teamName(who)}`);
+          fail(c, who === '__released__' ? `${c.add.name} was just dropped — he is on waivers for 24 hours, claim him again to go after him` : `${c.add.name} went to ${teamName(who)}`);
           continue;
         }
-        rosters[c.teamId].delete(c.drop.id); rosters[c.teamId].set(c.add.id, c.add);
-        owned.set(c.drop.id, '__released__'); owned.set(c.add.id, c.teamId);
-        next.rosterLog.push({ ts: now, teamId: c.teamId, type: 'drop', player: c.drop, source: 'waiver', runId });
+        if (c.drop) {
+          rosters[c.teamId].delete(c.drop.id);
+          owned.set(c.drop.id, '__released__');
+          next.rosterLog.push({ ts: now, teamId: c.teamId, type: 'drop', player: c.drop, source: 'waiver', runId });
+          wonDrops.add(c.teamId + ':' + c.drop.id);
+        }
+        rosters[c.teamId].set(c.add.id, c.add);
+        owned.set(c.add.id, c.teamId);
         next.rosterLog.push({ ts: now, teamId: c.teamId, type: 'add', player: c.add, source: 'waiver', runId });
-        wonDrops.add(c.teamId + ':' + c.drop.id);
         c.status = 'won'; c.runId = runId;
         results.push({ claimId: c.id, teamId: c.teamId, ok: true, add: c.add, drop: c.drop });
+        // Backups for the same drop whose waiting period hasn't ended yet aren't needed any more either.
+        for (const other of next.claims) {
+          if (c.drop && other !== c && other.status === 'pending' && !queued.has(other) && other.teamId === c.teamId && other.drop && other.drop.id === c.drop.id) skip(other, `Not needed — you got ${c.add.name} in place of ${c.drop.name}`);
+        }
         break; // one successful claim per team per pass
       }
     }
   }
   const won = results.filter(r => r.ok).length;
   const skipped = results.filter(r => r.skipped).length;
-  const run = { id: runId, ts: now, order, results, won, failed: results.length - won - skipped, skipped };
-  next.runs.push(run);
-  next.feed.push({ ts: now, text: `Waivers processed: ${won} claim${won === 1 ? '' : 's'} won, ${run.failed} failed.` });
-  next.feed = next.feed.slice(-200);
+  const kind = opts.all ? 'all' : opts.weekly ? 'weekly' : 'drops';
+  const run = { id: runId, ts: now, kind, order, results, won, failed: results.length - won - skipped, skipped };
+  // The waiver clock: this run has dealt with every hold that ended before now (and, for the Wednesday run, the weekend's kickoffs).
+  let cleared = now;
+  if (opts.all) for (const d of ctx.drops.values()) cleared = Math.max(cleared, d + WAIVER_HOURS * HOUR);
+  next.lastDue = cleared;
+  if (opts.weekly || opts.all) next.lastWeekly = now;
+  if (results.length || opts.record) {
+    next.runs.push(run);
+    const label = kind === 'drops' ? '24-hour waivers' : 'Waivers';
+    next.feed.push({ ts: now, text: `${label} processed: ${won} claim${won === 1 ? '' : 's'} won, ${run.failed} failed.` });
+    next.feed = next.feed.slice(-200);
+  }
   return { state: next, run };
 }
 
@@ -357,7 +486,7 @@ export function undoLastWaiverRun(state) {
   const run = state.runs[state.runs.length - 1];
   if (!run || run.undone) return { error: 'There is no waiver run to undo.' };
   const later = state.rosterLog.some(e => e.ts > run.ts && e.runId !== run.id);
-  if (later) return { error: 'Rosters have changed since that run (a trade or edit), so it cannot be undone safely.' };
+  if (later) return { error: 'Rosters have changed since that run (a trade, a free add or an edit), so it cannot be undone safely.' };
   const next = JSON.parse(JSON.stringify(state));
   next.rosterLog = next.rosterLog.filter(e => e.runId !== run.id);
   next.claims.forEach(c => { if (c.runId === run.id) { c.status = 'pending'; delete c.reason; delete c.runId; } });
@@ -367,6 +496,36 @@ export function undoLastWaiverRun(state) {
 }
 
 // ---------- Trades ----------
+// A trade may be uneven (2 for 1), but nobody may end up with more than their spots at a position. Whoever would go over names
+// who they drop as part of the trade (t.fromDrops / t.toDrops) or has dropped someone beforehand.
+const sideInfo = (state, t, side) => {
+  const teamId = side === 'from' ? t.fromTeamId : t.toTeamId;
+  return { teamId, send: side === 'from' ? t.give : t.get, recv: side === 'from' ? t.get : t.give, drops: (side === 'from' ? t.fromDrops : t.toDrops) || [] };
+};
+// { RB: 1 } = "after this trade you'd have 1 more RB than you have spots for" (before any drops named in the trade is applied)
+export function tradeOverflow(state, t, side) {
+  const { teamId, send, recv } = sideInfo(state, t, side);
+  const sendIds = new Set((send || []).map(p => p.id));
+  const roster = currentRoster(state, teamId).filter(p => !sendIds.has(p.id));
+  const out = {};
+  for (const pos of POSITIONS) {
+    const n = roster.filter(p => p.pos === pos).length + (recv || []).filter(p => p.pos === pos).length;
+    if (n > SLOT_COUNTS[pos]) out[pos] = n - SLOT_COUNTS[pos];
+  }
+  return out;
+}
+// Does the roster fit once the named drops are made? Returns a message or null.
+export function tradeFitError(state, t, side) {
+  const { teamId, drops } = sideInfo(state, t, side);
+  const name = (state.teams || []).find(x => x.id === teamId)?.name || 'This team';
+  const over = tradeOverflow(state, { ...t, [side === 'from' ? 'fromDrops' : 'toDrops']: [] }, side);
+  for (const pos of POSITIONS) {
+    const need = over[pos] || 0;
+    const have = drops.filter(p => p.pos === pos).length;
+    if (have < need) return `${name} would end up with too many ${POS_LABEL[pos]}s (${SLOT_COUNTS[pos]} spot${SLOT_COUNTS[pos] === 1 ? '' : 's'}). Drop ${need - have} ${POS_LABEL[pos]}${need - have === 1 ? '' : 's'} first, or choose who is dropped as part of the trade.`;
+  }
+  return null;
+}
 export function validateTrade(state, t) {
   if (!t.fromTeamId || !t.toTeamId || t.fromTeamId === t.toTeamId) return 'Pick another team to trade with.';
   if (!t.give?.length || !t.get?.length) return 'Choose at least one player on each side.';
@@ -374,10 +533,9 @@ export function validateTrade(state, t) {
   const to = new Map(currentRoster(state, t.toTeamId).map(p => [p.id, p]));
   for (const p of t.give) if (!from.has(p.id)) return `${p.name} is no longer on the proposing team.`;
   for (const p of t.get) if (!to.has(p.id)) return `${p.name} is no longer on the other team.`;
-  for (const pos of POSITIONS) {
-    const a = t.give.filter(p => p.pos === pos).length, b = t.get.filter(p => p.pos === pos).length;
-    if (a !== b) return `Rosters have exact spots, so each side must send the same number of ${POS_LABEL[pos]}s (you gave ${a}, receive ${b}).`;
-  }
+  const moved = new Set([...t.give, ...t.get].map(p => p.id));
+  for (const p of t.fromDrops || []) if (!from.has(p.id) || moved.has(p.id)) return `${p.name} can't be dropped by the proposing team in this trade.`;
+  for (const p of t.toDrops || []) if (!to.has(p.id) || moved.has(p.id)) return `${p.name} can't be dropped by the other team in this trade.`;
   return null;
 }
 
@@ -391,6 +549,9 @@ export function executeTrade(state, trade, now = Date.now()) {
     next.rosterLog.push({ ts: now, teamId: trade.toTeamId, type: 'drop', player: p, source: 'trade', tradeId: trade.id });
     next.rosterLog.push({ ts: now, teamId: trade.fromTeamId, type: 'add', player: p, source: 'trade', tradeId: trade.id });
   }
+  // Players dropped as part of the trade go on 24-hour waivers like any other drop.
+  for (const p of trade.fromDrops || []) next.rosterLog.push({ ts: now, teamId: trade.fromTeamId, type: 'drop', player: p, source: 'tradedrop', tradeId: trade.id });
+  for (const p of trade.toDrops || []) next.rosterLog.push({ ts: now, teamId: trade.toTeamId, type: 'drop', player: p, source: 'tradedrop', tradeId: trade.id });
   const moved = new Set([...trade.give, ...trade.get].map(p => p.id));
   next.trades.forEach(t => {
     if (t.id !== trade.id && t.status === 'pending' && [...t.give, ...t.get].some(p => moved.has(p.id))) { t.status = 'void'; t.resolvedAt = now; }

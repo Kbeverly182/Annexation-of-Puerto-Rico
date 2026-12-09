@@ -232,7 +232,7 @@ export default function JonesAdmin({ pool, state, games, standings, order, act, 
         </details>
       </Panel>
 
-      <Panel title="3 · Waivers" sub={`Runs ${state.config.waiverLabel} (set up the timer once — see the setup notes).`}>
+      <Panel title="3 · Waivers" sub={`The weekly run happens by itself ${state.config.waiverLabel}, and each dropped player’s claims run 24 hours after the drop — nothing to press. These buttons are for testing or fixes.`}>
         <div className="space-y-3">
           <div className="flex flex-wrap items-center gap-2" style={{ fontSize: 13 }}>
             Priority order:
@@ -245,8 +245,9 @@ export default function JonesAdmin({ pool, state, games, standings, order, act, 
           </div>
           <div style={{ color: T.muted, fontSize: 12 }}>Tiebreak order (used when scores tie, e.g. before any games): {(state.config.tiebreakOrder || []).map((id, i) => `${i + 1}. ${teamName(id)}`).join('  ·  ') || '—'}</div>
           <div className="flex flex-wrap gap-2">
-            <Btn kind="ghost" onClick={() => setPreview(C.processWaivers(state, games, Date.now()).run)}>👀 Preview a run (changes nothing)</Btn>
-            <Btn kind="green" onClick={() => window.confirm('Process all pending waiver claims right now?') && act('adminProcessWaivers', {}, 'Waivers processed.')}>▶ Process waivers now</Btn>
+            <Btn kind="ghost" onClick={() => setPreview(C.processWaivers(state, games, Date.now(), { weekly: true }).run)}>👀 Preview a run (changes nothing)</Btn>
+            <Btn kind="green" onClick={() => window.confirm('Run the weekly (Wednesday) waivers right now? Claims for players whose team has played are processed; claims for players dropped in the last 24 hours keep waiting.') && act('adminProcessWaivers', {}, 'Waivers processed.')}>▶ Run the weekly waivers now</Btn>
+            <Btn kind="ghost" onClick={() => window.confirm('Process EVERY pending claim right now, including players still in their 24-hour window? (For testing.)') && act('adminProcessWaivers', { everything: true }, 'Everything processed.')}>▶ Process everything now (testing)</Btn>
             <Btn kind="red" small onClick={() => window.confirm('Undo the most recent waiver run? Its claims go back to pending.') && act('adminUndoWaivers', {}, 'Last run undone.')}>Undo last run</Btn>
           </div>
           {preview && (
@@ -255,7 +256,7 @@ export default function JonesAdmin({ pool, state, games, standings, order, act, 
               <div className="mt-1 space-y-1">
                 {preview.results.length === 0 && <div style={{ color: T.muted }}>No pending claims.</div>}
                 {preview.results.map((r, i) => (
-                  <div key={i}>{r.ok ? '✅' : '❌'} <b>{teamName(r.teamId)}</b>: +{r.add.name} / −{r.drop.name}{r.reason ? <span style={{ color: T.red }}> — {r.reason}</span> : null}</div>
+                  <div key={i}>{r.ok ? '✅' : '❌'} <b>{teamName(r.teamId)}</b>: +{r.add.name} / {r.drop ? `−${r.drop.name}` : 'no drop'}{r.reason ? <span style={{ color: T.red }}> — {r.reason}</span> : null}</div>
                 ))}
               </div>
               <button onClick={() => setPreview(null)} className="underline" style={{ color: T.muted, fontSize: 12, marginTop: 6 }}>close preview</button>

@@ -4,7 +4,7 @@ import * as C from '../lib/jonesCore';
 import { JONES_RULES } from '../lib/jonesRules';
 import { useAdminMode } from '../lib/admin';
 import { useLeague, usePlayerPool, jPost, fmtKick, fmtWhen, THEME as T } from '../lib/jonesClient';
-import { Panel, Btn, inputStyle, PosTag, PlayerPicker } from '../components/JonesBits';
+import { Panel, Btn, inputStyle, PosTag, PlayerPicker, Sortable } from '../components/JonesBits';
 import JonesAdmin from '../components/JonesAdmin';
 
 // The Jones League — fantasy playoff league. Route /jones/league (real) and /jones/beta (test league).
@@ -398,16 +398,27 @@ function Waivers({ state, games, order, me, asTeam, busy }) {
   const owned = useMemo(() => new Set([...C.ownerMap(state).keys()]), [state]);
   const [dropId, setDropId] = useState('');
   const [adds, setAdds] = useState([]); // ordered choices for the one player being dropped
+  const [fq, setFq] = useState('');
   const drop = roster.find(p => p.id === dropId);
   // Everyone at the dropped player's position who is still available (alive team, not on any roster, not already on your list), A–Z by last name.
   const availableAtPos = useMemo(() => {
     if (!drop) return [];
-    const chosen = new Set(adds.map(p => p.id));
     const SUF = /^(jr\.?|sr\.?|ii|iii|iv|v)$/i;
     const key = (p) => { if (p.pos === 'DST') return p.name.toLowerCase(); const w = p.name.trim().split(/\s+/).filter(x => !SUF.test(x)); return `${(w[w.length - 1] || '').toLowerCase()} ${w.slice(0, -1).join(' ').toLowerCase()}`; };
-    return players.filter(p => p.pos === drop.pos && !owned.has(p.id) && !chosen.has(p.id)).sort((a, b) => key(a).localeCompare(key(b)));
-  }, [drop, players, owned, adds]);
+    return players.filter(p => p.pos === drop.pos && !owned.has(p.id)).sort((a, b) => key(a).localeCompare(key(b)));
+  }, [drop, players, owned]);
+  const shown = useMemo(() => { const q = fq.trim().toLowerCase(); return q ? availableAtPos.filter(p => p.name.toLowerCase().includes(q) || p.team.toLowerCase() === q) : availableAtPos; }, [availableAtPos, fq]);
+  const copyFrom = (g) => setAdds(a => [...a, ...g.adds.filter(x => !a.some(y => y.id === x.id))]);
+  const toggleAdd = (p) => setAdds(a => (a.some(x => x.id === p.id) ? a.filter(x => x.id !== p.id) : [...a, p]));
   const myClaims = state.claims.filter(c => c.teamId === me.id && c.status === 'pending').sort((a, b) => a.rank - b.rank);
+  // Other players at this position you've already queued claims for — their choice lists can be copied to save re-picking.
+  const copySources = useMemo(() => {
+    if (!drop) return [];
+    const ok = new Set(availableAtPos.map(p => p.id));
+    const groups = new Map();
+    for (const c of myClaims) { if (c.drop.pos !== drop.pos || c.drop.id === drop.id) continue; if (!groups.has(c.drop.id)) groups.set(c.drop.id, { drop: c.drop, adds: [] }); if (ok.has(c.add.id)) groups.get(c.drop.id).adds.push(c.add); }
+    return [...groups.values()].filter(g => g.adds.length);
+  }, [drop, myClaims, availableAtPos]);
   const lastRun = state.runs[state.runs.length - 1];
   const nm = (id) => state.teams.find(t => t.id === id)?.name || '?';
   const myPrio = order.find(o => o.teamId === me.id)?.priority;
@@ -422,16 +433,17 @@ function Waivers({ state, games, order, me, asTeam, busy }) {
 
       <Panel title="Your claims">
         {myClaims.length === 0 && <div style={{ color: T.muted, fontSize: 13 }}>No claims queued.</div>}
-        {myClaims.map((c, i) => (
-          <div key={c.id} className="flex items-center justify-between gap-2" style={{ borderTop: i ? `1px solid ${T.line}` : 'none', padding: '8px 0', fontSize: 14 }}>
-            <span><b style={{ color: T.gold }}>{i + 1}.</b> <span style={{ color: T.green }}>+ {c.add.name}</span> <span style={{ color: T.muted, fontSize: 12 }}>{c.add.team}</span> &nbsp; <span style={{ color: T.red }}>− {c.drop.name}</span>{myClaims.slice(0, i).some(x => x.drop.id === c.drop.id) ? <span style={{ color: T.muted, fontSize: 11 }}> &nbsp;(backup — used only if the claims above for {c.drop.name.split(' ').slice(-1)[0]} fall through)</span> : null}</span>
+        {myClaims.length > 1 && <div style={{ color: T.muted, fontSize: 12, marginBottom: 4 }}>Drag ⠿ to reorder — your top claim is tried first.</div>}
+        <Sortable ids={myClaims.map(c => c.id)} disabled={busy} onReorder={(order) => asTeam('reorderClaims', { order })} render={(id, i, handle) => { const c = myClaims.find(x => x.id === id); if (!c) return null; return (
+          <div className="flex items-center justify-between gap-2" style={{ borderTop: i ? `1px solid ${T.line}` : 'none', padding: '8px 0', fontSize: 14 }}>
+            <span>{handle}<b style={{ color: T.gold }}>{i + 1}.</b> <span style={{ color: T.green }}>+ {c.add.name}</span> <span style={{ color: T.muted, fontSize: 12 }}>{c.add.team}</span> &nbsp; <span style={{ color: T.red }}>− {c.drop.name}</span>{myClaims.slice(0, i).some(x => x.drop.id === c.drop.id) ? <span style={{ color: T.muted, fontSize: 11 }}> &nbsp;(backup — used only if the claims above for {c.drop.name.split(' ').slice(-1)[0]} fall through)</span> : null}</span>
             <span className="flex gap-1">
               <Btn small kind="ghost" disabled={busy || i === 0} onClick={() => asTeam('moveClaim', { claimId: c.id, dir: -1 })}>↑</Btn>
               <Btn small kind="ghost" disabled={busy || i === myClaims.length - 1} onClick={() => asTeam('moveClaim', { claimId: c.id, dir: 1 })}>↓</Btn>
               <Btn small kind="red" disabled={busy} onClick={() => asTeam('removeClaim', { claimId: c.id }, 'Claim removed.')}>✕</Btn>
             </span>
           </div>
-        ))}
+        ); }} />
       </Panel>
 
       <Panel title="Add claims" sub="Step 1: who do you drop? Step 2: who do you want — add as many as you like, best choice first.">
@@ -448,26 +460,40 @@ function Waivers({ state, games, order, me, asTeam, busy }) {
                 <div style={{ border: `1px solid ${T.line}`, borderRadius: 8, padding: '8px 10px', background: T.panel2 }}>
                   <div style={{ fontSize: 13 }}><span style={{ color: T.red, fontWeight: 800 }}>Dropping:</span> {drop.name} <span style={{ color: T.muted, fontSize: 12 }}>({C.POS_LABEL[drop.pos]}, {drop.team})</span></div>
                   <div style={{ color: T.muted, fontSize: 12, margin: '6px 0 2px' }}>Your choices, best first:</div>
-                  {adds.length === 0 && <div style={{ color: T.muted, fontSize: 13 }}>None yet — search below and tap a player to add him.</div>}
-                  {adds.map((p, i) => (
-                    <div key={p.id} className="flex items-center justify-between gap-2" style={{ padding: '4px 0', fontSize: 14 }}>
-                      <span><b style={{ color: T.gold }}>{i + 1}.</b> <span style={{ color: T.green }}>+ {p.name}</span> <span style={{ color: T.muted, fontSize: 12 }}>{p.team}</span></span>
+                  {adds.length === 0 && <div style={{ color: T.muted, fontSize: 13 }}>None yet — tap players in the list below.</div>}
+                  {adds.length > 1 && <div style={{ color: T.muted, fontSize: 12 }}>Drag ⠿ to put them in your order of preference.</div>}
+                  <Sortable ids={adds.map(p => p.id)} onReorder={(order) => setAdds(a => order.map(id => a.find(x => x.id === id)).filter(Boolean))} render={(id, i, handle) => { const p = adds.find(x => x.id === id); if (!p) return null; return (
+                    <div className="flex items-center justify-between gap-2" style={{ padding: '4px 0', fontSize: 14 }}>
+                      <span>{handle}<b style={{ color: T.gold }}>{i + 1}.</b> <span style={{ color: T.green }}>+ {p.name}</span> <span style={{ color: T.muted, fontSize: 12 }}>{p.team}</span></span>
                       <span className="flex gap-1">
                         <Btn small kind="ghost" disabled={i === 0} onClick={() => setAdds(a => { const n = [...a]; [n[i - 1], n[i]] = [n[i], n[i - 1]]; return n; })}>↑</Btn>
                         <Btn small kind="ghost" disabled={i === adds.length - 1} onClick={() => setAdds(a => { const n = [...a]; [n[i + 1], n[i]] = [n[i], n[i + 1]]; return n; })}>↓</Btn>
                         <Btn small kind="red" onClick={() => { if (adds.length <= 1) setDropId(''); setAdds(a => a.filter(x => x.id !== p.id)); }}>✕</Btn>
                       </span>
                     </div>
-                  ))}
+                  ); }} />
                 </div>
-                <select value="" onChange={e => { const p = availableAtPos.find(x => x.id === e.target.value); if (p) setAdds(a => (a.some(x => x.id === p.id) ? a : [...a, p])); }} style={inputStyle}>
-                  <option value="">{loading && !availableAtPos.length ? 'Loading players…' : `2 · Pick an available ${C.POS_LABEL[drop.pos]} (${availableAtPos.length}, sorted by last name)…`}</option>
-                  {availableAtPos.map(p => <option key={p.id} value={p.id}>{p.name} — {p.team}</option>)}
-                </select>
-                <PlayerPicker pool={players} pos={drop.pos} exclude={new Set([...owned, ...adds.map(p => p.id)])} value={null} onPick={(p) => { if (p) setAdds(a => (a.some(x => x.id === p.id) ? a : [...a, p])); }} placeholder={`…or search for a ${C.POS_LABEL[drop.pos]} by name`} />
+                {copySources.map(g => (
+                  <Btn key={g.drop.id} kind="ghost" onClick={() => copyFrom(g)}>📋 Copy my {g.adds.length} choice{g.adds.length === 1 ? '' : 's'} for {g.drop.name}</Btn>
+                ))}
+                <div style={{ border: `1px solid ${T.line}`, borderRadius: 8, overflow: 'hidden' }}>
+                  <div style={{ padding: '6px 8px', background: T.panel2, borderBottom: `1px solid ${T.line}`, fontSize: 12, color: T.muted }}>
+                    2 · Tap every {C.POS_LABEL[drop.pos]} you’d take in his place ({availableAtPos.length} available, A–Z by last name). You can tap several, then add them all at once.
+                  </div>
+                  <input value={fq} onChange={e => setFq(e.target.value)} placeholder={`Filter ${C.POS_LABEL[drop.pos]}s by name or team…`} style={{ ...inputStyle, borderRadius: 0, border: 'none', borderBottom: `1px solid ${T.line}` }} />
+                  <div style={{ maxHeight: 280, overflowY: 'auto' }}>
+                    {loading && !availableAtPos.length && <div style={{ padding: 10, color: T.muted, fontSize: 13 }}>Loading players…</div>}
+                    {shown.map(p => { const idx = adds.findIndex(x => x.id === p.id); const on = idx >= 0; return (
+                      <button type="button" key={p.id} onClick={() => toggleAdd(p)} className="flex items-center justify-between w-full text-left" style={{ padding: '9px 10px', borderBottom: `1px solid ${T.line}`, background: on ? 'rgba(67,196,111,0.14)' : 'transparent', color: T.cream, fontSize: 14 }}>
+                        <span><span style={{ display: 'inline-block', width: 22, color: on ? T.green : T.muted, fontWeight: 800 }}>{on ? idx + 1 : '＋'}</span>{p.name}</span>
+                        <span style={{ color: T.muted, fontSize: 12 }}>{p.team}</span>
+                      </button>); })}
+                    {!loading && shown.length === 0 && <div style={{ padding: 10, color: T.muted, fontSize: 13 }}>No available {C.POS_LABEL[drop.pos]}s match.</div>}
+                  </div>
+                </div>
                 <div className="flex gap-2">
-                <Btn disabled={!adds.length || busy} onClick={async () => { const ok = await asTeam('addClaims', { adds, dropId: drop.id }, adds.length === 1 ? 'Claim added to your queue.' : `${adds.length} choices added to your queue.`); if (ok) { setAdds([]); setDropId(''); } }}>{adds.length > 1 ? `Queue these ${adds.length} choices` : 'Add claim'}</Btn>
-                  <Btn kind="ghost" disabled={busy} onClick={() => { setAdds([]); setDropId(''); }}>Cancel</Btn>
+                <Btn disabled={!adds.length || busy} onClick={async () => { const ok = await asTeam('addClaims', { adds, dropId: drop.id }, adds.length === 1 ? 'Claim added to your queue.' : `${adds.length} choices added to your queue.`); if (ok) { setAdds([]); setDropId(''); setFq(''); } }}>{adds.length > 1 ? `Queue these ${adds.length} choices` : 'Add claim'}</Btn>
+                  <Btn kind="ghost" disabled={busy} onClick={() => { setAdds([]); setDropId(''); setFq(''); }}>Cancel</Btn>
                 </div>
               </>
             )}

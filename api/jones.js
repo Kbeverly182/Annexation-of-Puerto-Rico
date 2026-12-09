@@ -122,6 +122,16 @@ const actions = {
     state.claims.filter(x => x.teamId === team.id && x.status === 'pending').sort((a, b) => a.rank - b.rank).forEach((x, i) => { x.rank = i + 1; });
     return { state, data: { ok: true } };
   },
+  async reorderClaims({ state, body }) {
+    const team = requireTeam(state, body);
+    const list = state.claims.filter(x => x.teamId === team.id && x.status === 'pending').sort((a, b) => a.rank - b.rank);
+    const want = (Array.isArray(body.order) ? body.order : []).map(String);
+    const byId = new Map(list.map(c => [c.id, c]));
+    const ordered = [...new Set(want)].filter(id => byId.has(id)).map(id => byId.get(id));
+    list.filter(c => !ordered.includes(c)).forEach(c => ordered.push(c)); // anything not mentioned keeps its place at the end
+    ordered.forEach((c, k) => { c.rank = k + 1; });
+    return { state, data: { ok: true } };
+  },
   async moveClaim({ state, body }) {
     const team = requireTeam(state, body);
     const list = state.claims.filter(x => x.teamId === team.id && x.status === 'pending').sort((a, b) => a.rank - b.rank);

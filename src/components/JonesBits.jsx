@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useRef, useEffect } from 'react';
 import { THEME as T } from '../lib/jonesClient';
 import { POS_LABEL } from '../lib/jonesCore';
 
@@ -67,6 +67,49 @@ export function PlayerPicker({ pool, pos, exclude, value, onPick, placeholder = 
           ))}
         </div>
       )}
+    </div>
+  );
+}
+
+
+// Drag-and-drop reordering that works with a finger or a mouse: grab the ⠿ handle and move the row up or down.
+// ids = current order; render(id, index, handle, dragging) draws one row; onReorder(newIds) fires when you let go.
+export function Sortable({ ids, render, onReorder, disabled }) {
+  const [order, setOrder] = useState(ids);
+  const [drag, setDrag] = useState(null);
+  const refs = useRef({});
+  const key = ids.join('|');
+  useEffect(() => { setOrder(ids); }, [key]); // eslint-disable-line
+  const move = (e) => {
+    if (!drag) return;
+    const others = order.filter(id => id !== drag);
+    let idx = others.length;
+    for (let i = 0; i < others.length; i++) {
+      const r = refs.current[others[i]]?.getBoundingClientRect();
+      if (r && e.clientY < r.top + r.height / 2) { idx = i; break; }
+    }
+    const next = [...others.slice(0, idx), drag, ...others.slice(idx)];
+    if (next.join('|') !== order.join('|')) setOrder(next);
+  };
+  const end = () => {
+    if (!drag) return;
+    setDrag(null);
+    if (order.join('|') !== key) onReorder(order);
+  };
+  return (
+    <div>
+      {order.map((id, i) => {
+        const handle = (
+          <span title="Drag to reorder" onPointerDown={(e) => { if (disabled) return; e.preventDefault(); e.currentTarget.setPointerCapture?.(e.pointerId); setDrag(id); }}
+            onPointerMove={move} onPointerUp={end} onPointerCancel={end}
+            style={{ cursor: disabled ? 'default' : 'grab', touchAction: 'none', userSelect: 'none', color: T.muted, fontSize: 18, padding: '2px 8px', lineHeight: 1 }}>⠿</span>
+        );
+        return (
+          <div key={id} ref={el => { refs.current[id] = el; }} style={{ opacity: drag === id ? 0.65 : 1, background: drag === id ? 'rgba(235,194,90,0.12)' : 'transparent', transition: drag ? 'none' : 'background .15s' }}>
+            {render(id, i, handle, drag === id)}
+          </div>
+        );
+      })}
     </div>
   );
 }

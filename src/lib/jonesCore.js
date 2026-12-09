@@ -9,7 +9,8 @@
 //  * D/ST: 10 for a shutout, 6 per defensive/special-teams TD, 2 per safety, 2 per INT and fumble recovery, 1 per sack.
 //  * NOT cumulative: a position's score is the best single game by a player while on your roster.
 //    RB and WR count your two best DIFFERENT players (each player's best game, top two).
-//  * Waivers: lowest score picks first. Priority = points per player who has played (see priorityOrder).
+//  * Waivers: lowest score picks first. In the FIRST round (Wild Card / beta Week 13) priority = points per position that played (byes);
+//    every later round = plain lowest total (see priorityOrder / priorityBasis).
 //  * Trades: straight swaps, no contingencies.
 
 export const POSITIONS = ['QB', 'RB', 'WR', 'TE', 'K', 'DST'];
@@ -57,6 +58,10 @@ export function allowedTeams(state) {
 // Brings an older stored beta state up to the current beta pool/elimination settings (once).
 export function migrateState(state) {
   if (state && !Array.isArray(state.bait)) state.bait = [];
+  if (state && state.config && !state.config.priorityV) { // 'avg' used to be the default for every round; now it's 'auto' (first round only)
+    if (state.config.priorityMode === 'avg' || !state.config.priorityMode) state.config.priorityMode = 'auto';
+    state.config.priorityV = 1;
+  }
   if (state && state.pool === 'beta' && state.config && state.config.betaPoolV !== BETA_POOL_VERSION) {
     state.config.allowedTeams = [...BETA_TEAMS];
     state.config.eliminateAfter = [...BETA_ELIMINATE_AFTER];
@@ -97,7 +102,8 @@ export function initialState(pool) {
       name: pool === 'beta' ? 'The Jones League (BETA TEST)' : 'The Jones League',
       rounds: pool === 'beta' ? BETA_ROUNDS : PLAYOFF_ROUNDS,
       tradeWindow: 'auto',      // 'auto' | 'open' | 'closed'
-      priorityMode: 'avg',      // 'avg' = points per player who has played; 'raw' = plain lowest total
+      priorityMode: 'auto',     // 'auto' = per-position average in the first round only, plain lowest total after; 'avg' / 'raw' force one way
+      priorityV: 1,
       waiverLabel: 'Wednesday 3:00 AM ET',
       tiebreakOrder: [],        // team ids; earlier = earlier waiver pick when everything else ties
       entryFee: 40,
@@ -260,11 +266,23 @@ export function computeStandings(state, games, now = Date.now()) {
 }
 
 // ---------- Waiver priority ----------
-// "Lowest score gets the first pick" — but in week 1 of the playoffs some teams' players are on a bye, so raw
-// totals aren't fair. So priority is POINTS PER PLAYER WHO HAS PLAYED (lowest first). Ties: fewer players
-// played first, then the league's tiebreak order. Set config.priorityMode = 'raw' for plain lowest total.
-export function priorityOrder(state, standings) {
-  const mode = state.config?.priorityMode || 'avg';
+// "Lowest score gets the first pick". In the FIRST round (Wild Card weekend, or Week 13 in the beta) some teams'
+// players are on a bye, so raw totals aren't fair: priority is POINTS PER POSITION THAT PLAYED (lowest first).
+// Every later round it is plain lowest total. Ties: fewer positions played first, then the league's tiebreak order.
+// config.priorityMode: 'auto' (default, as described), or 'avg' / 'raw' to force one way for every round.
+export function priorityBasis(state, games, now = Date.now()) {
+  const mode = state.config?.priorityMode || 'auto';
+  if (mode === 'avg' || mode === 'raw') return mode;
+  const rounds = sortedRounds(state);
+  if (!rounds.length) return 'avg';
+  const kick = {};
+  Object.values(games || {}).forEach(g => { const t = Date.parse(g?.kickoff); if (g && g.round && t) kick[g.round] = Math.min(kick[g.round] ?? Infinity, t); });
+  let current = null;
+  for (const r of rounds) if (kick[r.id] != null && kick[r.id] <= now) current = r; // latest round that has kicked off
+  return !current || current.id === rounds[0].id ? 'avg' : 'raw';
+}
+export function priorityOrder(state, standings, games, now = Date.now()) {
+  const mode = priorityBasis(state, games, now);
   const tbList = (state.config?.tiebreakOrder && state.config.tiebreakOrder.length ? state.config.tiebreakOrder : (state.teams || []).map(t => t.id));
   const tb = Object.fromEntries(tbList.map((id, i) => [id, i]));
   return standings
@@ -281,7 +299,7 @@ export function processWaivers(state, games, now = Date.now()) {
   const next = JSON.parse(JSON.stringify(state));
   const standings = computeStandings(next, games, now);
   const elim = eliminations(next, games);
-  const order = priorityOrder(next, standings);
+  const order = priorityOrder(next, standings, games, now);
   const runId = mkId();
   const rosters = {}; // teamId -> Map(playerId -> player)
   const owned = new Map();

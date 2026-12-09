@@ -263,7 +263,7 @@ const actions = {
     if (typeof p.name === 'string') c.name = p.name.slice(0, 60);
     if (typeof p.waiverLabel === 'string') c.waiverLabel = p.waiverLabel.slice(0, 60);
     if (['auto', 'open', 'closed'].includes(p.tradeWindow)) c.tradeWindow = p.tradeWindow;
-    if (['avg', 'raw'].includes(p.priorityMode)) c.priorityMode = p.priorityMode;
+    if (['auto', 'avg', 'raw'].includes(p.priorityMode)) c.priorityMode = p.priorityMode;
     if (Array.isArray(p.tiebreakOrder)) c.tiebreakOrder = p.tiebreakOrder.filter(id => state.teams.some(t => t.id === id));
     if (Number.isFinite(Number(p.entryFee))) c.entryFee = Number(p.entryFee);
     if (typeof p.joinOpen === 'boolean') c.joinOpen = p.joinOpen;

@@ -237,8 +237,9 @@ export default function JonesAdmin({ pool, state, games, standings, order, act, 
           <div className="flex flex-wrap items-center gap-2" style={{ fontSize: 13 }}>
             Priority order:
             <select value={state.config.priorityMode} onChange={e => act('adminConfig', { patch: { priorityMode: e.target.value } }, 'Saved.')} style={{ ...inputStyle, width: 'auto' }}>
-              <option value="avg">Points per player who has played (lowest first)</option>
-              <option value="raw">Plain lowest total score</option>
+              <option value="auto">Automatic: per-position average in round 1, plain lowest total after</option>
+              <option value="avg">Always points per position played</option>
+              <option value="raw">Always plain lowest total</option>
             </select>
             <Btn small kind="ghost" onClick={() => act('adminConfig', { patch: { tiebreakOrder: [...state.teams.map(t => t.id)].sort(() => Math.random() - 0.5) } }, 'Tiebreak order shuffled.')}>🎲 Shuffle tiebreak order</Btn>
           </div>

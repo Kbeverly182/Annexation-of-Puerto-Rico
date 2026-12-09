@@ -30,7 +30,7 @@ export default function JonesLeague({ beta }) {
   const state = data?.state;
   const games = data?.games || {};
   const standings = useMemo(() => (state ? C.computeStandings(state, games) : []), [state, games]);
-  const order = useMemo(() => (state ? C.priorityOrder(state, standings) : []), [state, standings]);
+  const order = useMemo(() => (state ? C.priorityOrder(state, standings, games) : []), [state, standings, games]);
   const me = state?.teams.find(t => t.id === identity?.teamId) || null;
 
   const flash = useCallback((msg, ok = true) => { setToast({ msg, ok }); setTimeout(() => setToast(null), 4500); }, []);
@@ -399,6 +399,14 @@ function Waivers({ state, games, order, me, asTeam, busy }) {
   const [dropId, setDropId] = useState('');
   const [adds, setAdds] = useState([]); // ordered choices for the one player being dropped
   const drop = roster.find(p => p.id === dropId);
+  // Everyone at the dropped player's position who is still available (alive team, not on any roster, not already on your list), A–Z by last name.
+  const availableAtPos = useMemo(() => {
+    if (!drop) return [];
+    const chosen = new Set(adds.map(p => p.id));
+    const SUF = /^(jr\.?|sr\.?|ii|iii|iv|v)$/i;
+    const key = (p) => { if (p.pos === 'DST') return p.name.toLowerCase(); const w = p.name.trim().split(/\s+/).filter(x => !SUF.test(x)); return `${(w[w.length - 1] || '').toLowerCase()} ${w.slice(0, -1).join(' ').toLowerCase()}`; };
+    return players.filter(p => p.pos === drop.pos && !owned.has(p.id) && !chosen.has(p.id)).sort((a, b) => key(a).localeCompare(key(b)));
+  }, [drop, players, owned, adds]);
   const myClaims = state.claims.filter(c => c.teamId === me.id && c.status === 'pending').sort((a, b) => a.rank - b.rank);
   const lastRun = state.runs[state.runs.length - 1];
   const nm = (id) => state.teams.find(t => t.id === id)?.name || '?';
@@ -452,7 +460,11 @@ function Waivers({ state, games, order, me, asTeam, busy }) {
                     </div>
                   ))}
                 </div>
-                <PlayerPicker pool={players} pos={drop.pos} exclude={new Set([...owned, ...adds.map(p => p.id)])} value={null} onPick={(p) => { if (p) setAdds(a => (a.some(x => x.id === p.id) ? a : [...a, p])); }} placeholder={`2 · Search for a ${C.POS_LABEL[drop.pos]} to add to your list…`} />
+                <select value="" onChange={e => { const p = availableAtPos.find(x => x.id === e.target.value); if (p) setAdds(a => (a.some(x => x.id === p.id) ? a : [...a, p])); }} style={inputStyle}>
+                  <option value="">{loading && !availableAtPos.length ? 'Loading players…' : `2 · Pick an available ${C.POS_LABEL[drop.pos]} (${availableAtPos.length}, sorted by last name)…`}</option>
+                  {availableAtPos.map(p => <option key={p.id} value={p.id}>{p.name} — {p.team}</option>)}
+                </select>
+                <PlayerPicker pool={players} pos={drop.pos} exclude={new Set([...owned, ...adds.map(p => p.id)])} value={null} onPick={(p) => { if (p) setAdds(a => (a.some(x => x.id === p.id) ? a : [...a, p])); }} placeholder={`…or search for a ${C.POS_LABEL[drop.pos]} by name`} />
                 <div className="flex gap-2">
                 <Btn disabled={!adds.length || busy} onClick={async () => { const ok = await asTeam('addClaims', { adds, dropId: drop.id }, adds.length === 1 ? 'Claim added to your queue.' : `${adds.length} choices added to your queue.`); if (ok) { setAdds([]); setDropId(''); } }}>{adds.length > 1 ? `Queue these ${adds.length} choices` : 'Add claim'}</Btn>
                   <Btn kind="ghost" disabled={busy} onClick={() => { setAdds([]); setDropId(''); }}>Cancel</Btn>
@@ -463,7 +475,7 @@ function Waivers({ state, games, order, me, asTeam, busy }) {
         )}
       </Panel>
 
-      <Panel title="Waiver order" sub={state.config.priorityMode === 'raw' ? 'Lowest total score first.' : 'Lowest points per player who has played goes first (fair when some teams are on a bye).'}>
+      <Panel title="Waiver order" sub={C.priorityBasis(state, games) === 'raw' ? 'Lowest total score goes first.' : 'First round only: lowest total ÷ positions that played goes first (fair when some teams are on a bye). After this round it is plain lowest total.'}>
         <div className="flex flex-wrap gap-2" style={{ fontSize: 12 }}>
           {order.map(o => <span key={o.teamId} style={{ background: o.teamId === me.id ? '#26305A' : T.panel2, border: `1px solid ${T.line}`, borderRadius: 999, padding: '3px 10px' }}><b style={{ color: T.gold }}>{o.priority}</b> {nm(o.teamId)}</span>)}
         </div>

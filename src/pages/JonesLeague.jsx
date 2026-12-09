@@ -411,6 +411,15 @@ function Waivers({ state, games, order, me, asTeam, busy }) {
   const copyFrom = (g) => setAdds(a => [...a, ...g.adds.filter(x => !a.some(y => y.id === x.id))]);
   const toggleAdd = (p) => setAdds(a => (a.some(x => x.id === p.id) ? a.filter(x => x.id !== p.id) : [...a, p]));
   const myClaims = state.claims.filter(c => c.teamId === me.id && c.status === 'pending').sort((a, b) => a.rank - b.rank);
+  // Claims grouped by the player being dropped, groups ordered by their best-ranked claim. Saving flattens group by group,
+  // so each group's claims stay together in the queue.
+  const claimGroups = useMemo(() => {
+    const m = new Map();
+    for (const c of myClaims) { if (!m.has(c.drop.id)) m.set(c.drop.id, { drop: c.drop, claims: [] }); m.get(c.drop.id).claims.push(c); }
+    return [...m.values()];
+  }, [myClaims]);
+  const moveIn = (arr, i, dir) => { const n = [...arr]; const j = i + dir; if (j < 0 || j >= n.length) return n; [n[i], n[j]] = [n[j], n[i]]; return n; };
+  const saveClaimOrder = (groups) => asTeam('reorderClaims', { order: groups.flatMap(g => g.claims.map(c => c.id)) });
   // Other players at this position you've already queued claims for — their choice lists can be copied to save re-picking.
   const copySources = useMemo(() => {
     if (!drop) return [];
@@ -431,17 +440,30 @@ function Waivers({ state, games, order, me, asTeam, busy }) {
         </div>
       </Panel>
 
-      <Panel title="Your claims">
+      <Panel title="Your claims" sub={myClaims.length ? 'Grouped by the player you’re dropping. Drag ⠿ to reorder choices within a group, or to reorder the groups.' : undefined}>
         {myClaims.length === 0 && <div style={{ color: T.muted, fontSize: 13 }}>No claims queued.</div>}
-        {myClaims.length > 1 && <div style={{ color: T.muted, fontSize: 12, marginBottom: 4 }}>Drag ⠿ to reorder — your top claim is tried first.</div>}
-        <Sortable ids={myClaims.map(c => c.id)} disabled={busy} onReorder={(order) => asTeam('reorderClaims', { order })} render={(id, i, handle) => { const c = myClaims.find(x => x.id === id); if (!c) return null; return (
-          <div className="flex items-center justify-between gap-2" style={{ borderTop: i ? `1px solid ${T.line}` : 'none', padding: '8px 0', fontSize: 14 }}>
-            <span>{handle}<b style={{ color: T.gold }}>{i + 1}.</b> <span style={{ color: T.green }}>+ {c.add.name}</span> <span style={{ color: T.muted, fontSize: 12 }}>{c.add.team}</span> &nbsp; <span style={{ color: T.red }}>− {c.drop.name}</span>{myClaims.slice(0, i).some(x => x.drop.id === c.drop.id) ? <span style={{ color: T.muted, fontSize: 11 }}> &nbsp;(backup — used only if the claims above for {c.drop.name.split(' ').slice(-1)[0]} fall through)</span> : null}</span>
-            <span className="flex gap-1">
-              <Btn small kind="ghost" disabled={busy || i === 0} onClick={() => asTeam('moveClaim', { claimId: c.id, dir: -1 })}>↑</Btn>
-              <Btn small kind="ghost" disabled={busy || i === myClaims.length - 1} onClick={() => asTeam('moveClaim', { claimId: c.id, dir: 1 })}>↓</Btn>
-              <Btn small kind="red" disabled={busy} onClick={() => asTeam('removeClaim', { claimId: c.id }, 'Claim removed.')}>✕</Btn>
-            </span>
+        <Sortable ids={claimGroups.map(g => g.drop.id)} disabled={busy} onReorder={(gids) => saveClaimOrder(gids.map(id => claimGroups.find(g => g.drop.id === id)).filter(Boolean))}
+          render={(gid, gi, gHandle) => { const g = claimGroups.find(x => x.drop.id === gid); if (!g) return null; return (
+          <div style={{ border: `1px solid ${T.line}`, borderRadius: 10, background: T.panel2, margin: '8px 0', padding: '6px 10px' }}>
+            <div className="flex items-center justify-between gap-2" style={{ padding: '2px 0 4px' }}>
+              <span style={{ fontSize: 14 }}>{gHandle}<span style={{ color: T.red, fontWeight: 800 }}>Dropping:</span> <b>{g.drop.name}</b> <span style={{ color: T.muted, fontSize: 12 }}>{C.POS_LABEL[g.drop.pos]} · {g.drop.team}</span></span>
+              {claimGroups.length > 1 && <span className="flex gap-1">
+                <Btn small kind="ghost" disabled={busy || gi === 0} onClick={() => saveClaimOrder(moveIn(claimGroups, gi, -1))}>↑</Btn>
+                <Btn small kind="ghost" disabled={busy || gi === claimGroups.length - 1} onClick={() => saveClaimOrder(moveIn(claimGroups, gi, 1))}>↓</Btn>
+              </span>}
+            </div>
+            {g.claims.length > 1 && <div style={{ color: T.muted, fontSize: 11, marginBottom: 2 }}>Your choices for {g.drop.name.split(' ').slice(-1)[0]}, best first — you get the first one still available.</div>}
+            <Sortable ids={g.claims.map(c => c.id)} disabled={busy} onReorder={(ids) => saveClaimOrder(claimGroups.map(x => (x === g ? { ...x, claims: ids.map(id => x.claims.find(c => c.id === id)).filter(Boolean) } : x)))}
+              render={(id, i, handle) => { const c = g.claims.find(x => x.id === id); if (!c) return null; return (
+                <div className="flex items-center justify-between gap-2" style={{ borderTop: i ? `1px solid ${T.line}` : 'none', padding: '7px 0', fontSize: 14 }}>
+                  <span>{handle}<b style={{ color: T.gold }}>{i + 1}.</b> <span style={{ color: T.green }}>+ {c.add.name}</span> <span style={{ color: T.muted, fontSize: 12 }}>{c.add.team}</span></span>
+                  <span className="flex gap-1">
+                    <Btn small kind="ghost" disabled={busy || i === 0} onClick={() => saveClaimOrder(claimGroups.map(x => (x === g ? { ...x, claims: moveIn(x.claims, i, -1) } : x)))}>↑</Btn>
+                    <Btn small kind="ghost" disabled={busy || i === g.claims.length - 1} onClick={() => saveClaimOrder(claimGroups.map(x => (x === g ? { ...x, claims: moveIn(x.claims, i, 1) } : x)))}>↓</Btn>
+                    <Btn small kind="red" disabled={busy} onClick={() => asTeam('removeClaim', { claimId: c.id }, 'Claim removed.')}>✕</Btn>
+                  </span>
+                </div>
+              ); }} />
           </div>
         ); }} />
       </Panel>

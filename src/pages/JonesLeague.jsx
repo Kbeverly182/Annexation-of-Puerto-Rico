@@ -98,8 +98,10 @@ export default function JonesLeague({ beta }) {
 
 function Shell({ children, beta, name, right }) {
   return (
-    <div style={{ background: T.bg, color: T.cream, minHeight: '100vh' }}>
-      <div style={{ background: 'linear-gradient(180deg,#16213F 0%,#0A1020 100%)', borderBottom: `3px solid ${T.gold}` }}>
+    <div style={{ background: T.bg, color: T.cream, minHeight: '100vh', position: 'relative' }}>
+      {/* Watermark: the league photo, fixed to the screen so it stays put while the page scrolls. Kept dim, with a dark wash on top, so text stays readable. */}
+      <div aria-hidden="true" style={{ position: 'fixed', inset: 0, zIndex: 0, pointerEvents: 'none', backgroundColor: T.bg, backgroundImage: "linear-gradient(180deg, rgba(10,16,32,0.18) 0%, rgba(10,16,32,0.42) 100%), url('/jones-hero.jpg')", backgroundSize: 'cover', backgroundPosition: 'center 12%', backgroundRepeat: 'no-repeat', opacity: 0.9 }} />
+      <div style={{ position: 'relative', zIndex: 1, background: 'linear-gradient(180deg,#16213F 0%,#0A1020 100%)', borderBottom: `3px solid ${T.gold}` }}>
         <div className="max-w-5xl mx-auto px-4 py-4 flex items-center justify-between gap-3">
           <img src="/jones-hero.jpg" alt="" style={{ width: 64, height: 64, borderRadius: '50%', objectFit: 'cover', objectPosition: '50% 8%', border: `3px solid ${T.gold}`, flexShrink: 0 }} />
           <div style={{ flex: 1 }}>
@@ -110,7 +112,7 @@ function Shell({ children, beta, name, right }) {
         </div>
         {beta && <div style={{ background: T.gold, color: '#10131F', textAlign: 'center', fontWeight: 800, fontSize: 12, padding: '4px 8px', letterSpacing: 1 }}>🧪 BETA TEST — practice league, nothing here counts</div>}
       </div>
-      <div className="max-w-5xl mx-auto px-4 py-4" style={{ paddingBottom: 90 }}>{children}</div>
+      <div className="max-w-5xl mx-auto px-4 py-4" style={{ paddingBottom: 90, position: 'relative', zIndex: 1 }}>{children}</div>
     </div>
   );
 }

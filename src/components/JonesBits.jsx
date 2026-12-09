@@ -4,7 +4,7 @@ import { POS_LABEL } from '../lib/jonesCore';
 
 export function Panel({ title, sub, right, children, tone }) {
   return (
-    <section style={{ background: T.panel, border: `1px solid ${tone || T.line}`, borderRadius: 12, padding: '14px 16px' }}>
+    <section style={{ background: 'rgba(18,26,48,0.72)', backdropFilter: 'blur(1.5px)', WebkitBackdropFilter: 'blur(1.5px)', border: `1px solid ${tone || T.line}`, borderRadius: 12, padding: '14px 16px' }}>
       {(title || right) && (
         <div className="flex items-start justify-between gap-2" style={{ marginBottom: 8 }}>
           <div>

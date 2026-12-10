@@ -246,6 +246,27 @@ function Standings({ state, standings, order, me, games }) {
   const [detail, setDetail] = useState(true); // true = every player who contributed (or is on the roster) in each position; false = just the counted slots
   const hist = useMemo(() => Object.fromEntries((state.teams || []).map(t => [t.id, C.pointsHistory(state, games, t.id, Date.now())])), [state, games]);
   const roundName = (rid) => state.config.rounds.find(r => r.id === rid)?.label || rid;
+  // For each team and position: one entry per roster spot = { cur: who is in that spot now, cnt: whose points count for that spot }.
+  // A counted player who is still on the roster stays in his own column; the other current players fill the remaining columns.
+  const slotView = useMemo(() => {
+    const bestOf = (x) => { const v = Object.entries(x.cells).filter(([, c]) => c.kind === 'score').sort((a, z) => z[1].pts - a[1].pts)[0]; return v ? { pts: v[1].pts, rid: v[0] } : null; };
+    const out = {};
+    for (const t of state.teams || []) {
+      out[t.id] = {};
+      const b = hist[t.id]?.byPos; if (!b) continue;
+      for (const pos of C.POSITIONS) {
+        const N = C.SLOT_COUNTS[pos];
+        const counted = b[pos].players.filter(x => x.isCounted).sort((a, z) => z.counts - a.counts);
+        const currents = b[pos].players.filter(x => x.current).map(x => ({ x, best: bestOf(x) }));
+        const assigned = Array(N).fill(null);
+        counted.forEach((cx, i) => { const m = currents.find(c => c.x === cx); if (m && i < N) assigned[i] = m; });
+        const rest = currents.filter(c => !assigned.includes(c)).sort((a, z) => (z.best?.pts ?? -1) - (a.best?.pts ?? -1));
+        for (let i = 0; i < N; i++) if (!assigned[i]) assigned[i] = rest.shift() || null;
+        out[t.id][pos] = Array.from({ length: N }, (_, i) => ({ cur: assigned[i], cnt: counted[i] ? { x: counted[i], b: bestOf(counted[i]) } : null }));
+      }
+    }
+    return out;
+  }, [state.teams, hist]);
   const toggleTeam = (id) => setOpenTeams(o => (o.includes(id) ? o.filter(x => x !== id) : [...o, id]));
   const allowed = C.allowedTeams(state);
   const gl = Object.values(games).filter(g => !allowed || allowed.includes(g.home) || allowed.includes(g.away));
@@ -266,14 +287,14 @@ function Standings({ state, standings, order, me, games }) {
         </Panel>
       )}
       <Panel title="Standings" sub="Tap a team name for its roster and week-by-week points. Your team score is the total of your 8 positions. Each position counts its single best game while on your roster (a player’s games don’t pile up). Higher is better."
-        right={<button type="button" onClick={() => setDetail(d => !d)} style={{ border: `1px solid ${T.gold}`, color: T.gold, borderRadius: 8, padding: '5px 9px', fontSize: 12, fontWeight: 800, background: 'transparent' }}>{detail ? 'Compact view' : 'Show history'}</button>}>
-        {detail && <div style={{ color: T.muted, fontSize: 12, marginBottom: 8 }}>Every player who scored for a position, plus who is on the roster now. <b style={{ color: T.green }}>Green</b> = counts toward the total · <b style={{ color: T.red }}>Red</b> = scored but doesn’t count · <b style={{ color: T.cream }}>now</b> = on the roster today · <b style={{ color: '#E8837A' }}>dropped</b> = no longer on the roster (his points can still count).</div>}
+        right={<button type="button" onClick={() => setDetail(d => !d)} style={{ border: `1px solid ${T.gold}`, color: T.gold, borderRadius: 8, padding: '5px 9px', fontSize: 12, fontWeight: 800, background: 'transparent', whiteSpace: 'nowrap', flexShrink: 0 }}>{detail ? 'Compact view' : 'Show history'}</button>}>
+        {detail && <div style={{ color: T.muted, fontSize: 12, marginBottom: 8 }}>Each spot shows who is on the roster <b style={{ color: T.blue }}>now (blue)</b>, and below him the player whose points <b style={{ color: T.green }}>count (green)</b> for that spot — they can be different players if someone was dropped, or if the current player hasn’t scored as much.</div>}
         <div style={{ overflowX: 'auto' }}>
-          <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13, minWidth: detail ? 1100 : 760 }}>
+          <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13, minWidth: detail ? 1130 : 760 }}>
             <thead>
               <tr style={{ color: T.muted, fontSize: 11, textTransform: 'uppercase' }}>
                 <th align="left" style={{ padding: '4px 6px' }}>#</th><th align="left">Team</th><th>Total</th>
-                {detail ? C.POSITIONS.map(pos => <th key={pos}>{C.POS_LABEL[pos]}</th>) : cols.map(([p, i], k) => <th key={k}>{C.POS_LABEL[p]}{C.SLOT_COUNTS[p] > 1 ? i + 1 : ''}</th>)}
+                {cols.map(([p, i], k) => <th key={k}>{C.POS_LABEL[p]}{C.SLOT_COUNTS[p] > 1 ? i + 1 : ''}</th>)}
                 <th title="Waiver priority for the next run (1 = first pick)">Waiver #</th>
               </tr>
             </thead>
@@ -288,24 +309,24 @@ function Standings({ state, standings, order, me, games }) {
                     <td style={{ padding: '8px 6px', fontWeight: 800, color: r.rank === 1 ? T.gold : T.cream }}>{r.rank}</td>
                     <td style={{ whiteSpace: 'nowrap', paddingRight: 8 }}><button type="button" onClick={() => toggleTeam(r.teamId)} aria-expanded={isOpen} style={{ textAlign: 'left', color: T.cream, background: 'transparent', border: 'none', padding: 0, cursor: 'pointer' }}><b style={{ textDecoration: 'underline', textDecorationColor: T.gold, textUnderlineOffset: 3 }}>{t?.name}</b> <span style={{ color: T.gold, fontSize: 11 }}>{isOpen ? '▲' : '▼'}</span><div style={{ color: T.muted, fontSize: 11 }}>{t?.owner}</div></button></td>
                     <td align="center" style={{ fontWeight: 900, fontSize: 18, color: T.gold }}>{C.fmtPts(r.total)}</td>
-                    {detail && C.POSITIONS.map(pos => {
-                      const b = hist[r.teamId]?.byPos?.[pos];
-                      const lines = (b?.players || []).filter(x => x.isCounted || x.current || Object.values(x.cells).some(c => c.kind === 'score'));
-                      const bestCell = (x) => Object.entries(x.cells).filter(([, c]) => c.kind === 'score').sort((a, z) => z[1].pts - a[1].pts)[0];
-                      const rows2 = lines.map(x => { const bc = bestCell(x); return { x, pts: x.isCounted ? x.counts : (bc ? bc[1].pts : null), rid: bc ? bc[0] : null }; })
-                        .sort((a, z) => (z.x.isCounted - a.x.isCounted) || ((z.pts ?? -1) - (a.pts ?? -1)));
+                    {detail && cols.map(([pos, i], k) => {
+                      const sl = slotView[r.teamId]?.[pos]?.[i];
+                      const cur = sl?.cur, cnt = sl?.cnt;
                       return (
-                        <td key={pos} style={{ verticalAlign: 'top', padding: '6px 3px', minWidth: 128 }}>
-                          {rows2.length === 0 && <div align="center" style={{ color: T.muted }}>–</div>}
-                          {rows2.map(({ x, pts, rid }) => (
-                            <div key={x.player.id} style={{ display: 'flex', gap: 4, alignItems: 'flex-start', margin: '0 0 4px', opacity: 1 }}>
-                              <span style={{ minWidth: 30, textAlign: 'center', borderRadius: 5, padding: '1px 3px', fontWeight: 800, fontSize: 12, background: x.isCounted ? 'rgba(63,191,106,0.20)' : pts == null ? 'transparent' : 'rgba(229,72,58,0.16)', border: `1px solid ${x.isCounted ? T.green : pts == null ? T.line : T.red}`, color: x.isCounted ? T.green : pts == null ? T.muted : '#E8837A' }}>{pts == null ? '–' : C.fmtPts(pts)}</span>
+                        <td key={k} style={{ verticalAlign: 'top', padding: '6px 3px', minWidth: 112 }}>
+                          <div style={{ display: 'flex', gap: 4, alignItems: 'center', marginBottom: 5 }}>
+                            <span style={{ minWidth: 28, textAlign: 'center', borderRadius: 5, padding: '1px 3px', fontWeight: 800, fontSize: 12, background: cur ? 'rgba(91,155,255,0.20)' : 'transparent', border: `1px solid ${cur ? T.blue : T.line}`, color: cur ? T.blue : T.muted }}>{cur ? (cur.best ? C.fmtPts(cur.best.pts) : '–') : '–'}</span>
+                            <span style={{ minWidth: 0, fontSize: 11, fontWeight: 700, color: cur ? T.blue : T.muted, maxWidth: 80, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{cur ? cur.x.player.name : 'open spot'}</span>
+                          </div>
+                          {cnt ? (
+                            <div style={{ display: 'flex', gap: 4, alignItems: 'flex-start' }}>
+                              <span style={{ minWidth: 28, textAlign: 'center', borderRadius: 5, padding: '1px 3px', fontWeight: 800, fontSize: 12, background: 'rgba(63,191,106,0.20)', border: `1px solid ${T.green}`, color: T.green }}>{C.fmtPts(cnt.x.counts)}</span>
                               <span style={{ minWidth: 0, lineHeight: 1.15 }}>
-                                <div style={{ fontSize: 11, fontWeight: 700, maxWidth: 96, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{x.player.name}</div>
-                                <div style={{ fontSize: 9.5, color: T.muted, maxWidth: 96, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{rid ? roundName(rid) + ' · ' : ''}<span style={{ color: x.current ? T.cream : '#E8837A', fontWeight: 800 }}>{x.current ? 'now' : 'dropped'}</span></div>
+                                <div style={{ fontSize: 11, fontWeight: 700, color: T.green, maxWidth: 80, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{cnt.x.player.name}</div>
+                                <div style={{ fontSize: 9.5, color: T.muted, whiteSpace: 'nowrap' }}>{cnt.b ? roundName(cnt.b.rid) : ''}{cnt.x.current ? '' : ' · dropped'}</div>
                               </span>
                             </div>
-                          ))}
+                          ) : <div style={{ color: T.muted, fontSize: 11 }}>no points yet</div>}
                         </td>
                       );
                     })}

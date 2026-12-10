@@ -50,13 +50,11 @@ const pickDrop = (state, team, dropId, addPos) => {
   if (!drop) bad('The player you are dropping is not on your roster.');
   return drop;
 };
-// Keep each team's pending claims grouped by the player being dropped (groups ordered by their best claim). The numbers the
-// screen shows (#1, #2, …) are the real processing order, so they have to match what is displayed.
+// Keep each team's pending claim numbers tidy (1, 2, 3 …). The list is ONE queue across all positions, and the same dropped player
+// may appear in several claims anywhere in it (for example #1 RB1→top RB, #2 WR1→top WR, #3 RB1→second-best RB). The screen shows
+// exactly this order, and the waiver run uses it.
 const regroupClaims = (state, teamId) => {
-  const list = state.claims.filter(x => x.teamId === teamId && x.status === 'pending').sort((a, b) => a.rank - b.rank);
-  const groups = new Map();
-  for (const c of list) { const k = c.drop ? c.drop.id : 'open:' + c.add.pos; if (!groups.has(k)) groups.set(k, []); groups.get(k).push(c); }
-  [...groups.values()].flat().forEach((c, i) => { c.rank = i + 1; });
+  state.claims.filter(x => x.teamId === teamId && x.status === 'pending').sort((a, b) => a.rank - b.rank).forEach((c, i) => { c.rank = i + 1; });
 };
 const nameOf = (state, id) => (state.teams.find(t => t.id === id) || {}).name || 'a team';
 const pushFeed = (state, text) => { state.feed = [...(state.feed || []), { ts: Date.now(), text }].slice(-200); };

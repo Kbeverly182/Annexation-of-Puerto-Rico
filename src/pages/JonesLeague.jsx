@@ -180,6 +180,53 @@ function TeamLogin({ state, onLogin, flash, pool }) {
 }
 
 // ---------------- Standings ----------------
+// Points history: per position, who was on the roster each round and what they scored. Green = the points that count toward the
+// total, red = scored but doesn't count (a player counts once — his best game — and RB/WR count the top two). "Gained" = how many
+// points that round added to the position's total.
+function PointsHistory({ state, games, teamId }) {
+  const h = useMemo(() => C.pointsHistory(state, games, teamId, Date.now()), [state, games, teamId]);
+  if (!h) return null;
+  if (!h.rounds.length) return <div style={{ color: T.muted, fontSize: 12, marginTop: 10 }}>Points history will appear here once the first round kicks off.</div>;
+  const G = { bg: 'rgba(63,191,106,0.20)', bd: T.green }, R = { bg: 'rgba(229,72,58,0.16)', bd: T.red };
+  return (
+    <div style={{ marginTop: 14 }}>
+      <div style={{ color: T.gold, fontWeight: 800, fontSize: 14, textTransform: 'uppercase', letterSpacing: 0.5 }}>Points history</div>
+      <div style={{ color: T.muted, fontSize: 12, margin: '2px 0 8px' }}><b style={{ color: T.green }}>Green</b> = points that count toward the total · <b style={{ color: T.red }}>Red</b> = scored, but doesn’t count (each player counts once, his best game, and RB/WR count the top two) · <b style={{ color: T.cream }}>Gained</b> = what that round added to the position.</div>
+      <div className="space-y-3">
+        {C.POSITIONS.map(pos => { const b = h.byPos[pos]; if (!b.players.length) return null; return (
+          <div key={pos} style={{ border: `1px solid ${T.line}`, borderRadius: 10, background: T.panel2, padding: '8px 8px 6px', overflowX: 'auto' }}>
+            <div className="flex items-baseline justify-between" style={{ marginBottom: 4 }}>
+              <b style={{ color: T.cream }}>{C.POS_LABEL[pos]}{b.need > 1 ? ` (best ${b.need})` : ''}</b>
+              <b style={{ color: T.gold, fontSize: 16 }}>{C.fmtPts(b.total)} pts</b>
+            </div>
+            <table style={{ width: '100%', borderCollapse: 'separate', borderSpacing: 3, fontSize: 12, minWidth: 120 + 62 * h.rounds.length }}>
+              <thead><tr style={{ color: T.muted, fontSize: 10, textTransform: 'uppercase' }}>
+                <th align="left" style={{ fontWeight: 700 }}>Player</th>
+                {h.rounds.map(r => <th key={r.id} style={{ fontWeight: 700, whiteSpace: 'nowrap' }}>{r.label}</th>)}
+              </tr></thead>
+              <tbody>
+                {b.players.map(x => (
+                  <tr key={x.player.id}>
+                    <td style={{ whiteSpace: 'nowrap', paddingRight: 6 }}>{x.player.name} <span style={{ color: T.muted, fontSize: 10 }}>{x.player.team}{x.current ? '' : ' · dropped'}</span></td>
+                    {h.rounds.map(r => { const c = x.cells[r.id]; if (!c) return <td key={r.id} />;
+                      if (c.kind !== 'score') return <td key={r.id} align="center" style={{ color: T.muted, fontSize: 11 }}>{c.kind === 'out' ? 'out' : '—'}</td>;
+                      const k = c.counted ? G : R;
+                      return <td key={r.id} align="center" style={{ background: k.bg, border: `1px solid ${k.bd}`, borderRadius: 6, padding: '4px 2px', fontWeight: 800, color: c.counted ? T.green : '#E8837A' }}>{C.fmtPts(c.pts)}</td>; })}
+                  </tr>
+                ))}
+                <tr>
+                  <td style={{ color: T.muted, fontSize: 11, paddingTop: 2 }}>Gained</td>
+                  {h.rounds.map(r => <td key={r.id} align="center" style={{ color: b.gain[r.id] > 0 ? T.green : T.muted, fontWeight: 800, fontSize: 12, paddingTop: 2 }}>{b.gain[r.id] > 0 ? '+' + C.fmtPts(b.gain[r.id]) : '0'}</td>)}
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        ); })}
+      </div>
+    </div>
+  );
+}
+
 function Standings({ state, standings, order, me, games }) {
   const prio = Object.fromEntries(order.map(o => [o.teamId, o.priority]));
   const rows = [...standings].sort((a, b) => b.total - a.total || b.played - a.played);
@@ -239,6 +286,7 @@ function Standings({ state, standings, order, me, games }) {
                         <div style={{ position: 'sticky', left: 0, width: 'min(100%, 92vw)' }}>
                           <div style={{ color: T.muted, fontSize: 12, marginBottom: 6 }}>{t?.name}’s roster — green outline = counts toward the {C.fmtPts(r.total)} total</div>
                           <RosterGrid state={state} standings={standings} teamId={r.teamId} games={games} own={mine} />
+                          <PointsHistory state={state} games={games} teamId={r.teamId} />
                         </div>
                       </td>
                     </tr>
@@ -389,6 +437,7 @@ function MyTeam({ state, standings, me, games }) {
     <div className="space-y-3">
       <Panel title={me.name} sub={`Team total ${C.fmtPts(st?.total || 0)} · ${st?.played || 0} of 8 spots have scored`}>
         <RosterGrid state={state} standings={standings} teamId={me.id} games={games} own />
+        <PointsHistory state={state} games={games} teamId={me.id} />
       </Panel>
     </div>
   );
@@ -458,7 +507,9 @@ function Waivers({ state, games, order, me, asTeam, busy }) {
   // The claim number = its place in your overall queue (what the waiver run actually uses): #1 is tried first, across all positions.
   const claimNo = useMemo(() => new Map(myClaims.map((c, i) => [c.id, i + 1])), [myClaims]);
   const moveIn = (arr, i, dir) => { const n = [...arr]; const j = i + dir; if (j < 0 || j >= n.length) return n; [n[i], n[j]] = [n[j], n[i]]; return n; };
-  const saveClaimOrder = (groups) => asTeam('reorderClaims', { order: groups.flatMap(g => g.claims.map(c => c.id)) });
+  const saveClaimOrder = (ids) => asTeam('reorderClaims', { order: ids });
+  const DROP_COLORS = ['#F2B138', '#5B9BFF', '#E5483A', '#B58BFF', '#3FBF6A', '#FF8FB8', '#4FD1C5', '#FF9F43'];
+  const dropColor = useMemo(() => { const m = new Map(); myClaims.forEach(c => { const k = c.drop ? c.drop.id : 'open:' + c.add.pos; if (!m.has(k)) m.set(k, DROP_COLORS[m.size % DROP_COLORS.length]); }); return m; }, [myClaims]);
   // Other players at this position you've already queued claims for — their choice lists can be copied to save re-picking.
   const copySources = useMemo(() => {
     if (!drop) return [];
@@ -482,41 +533,28 @@ function Waivers({ state, games, order, me, asTeam, busy }) {
         <div style={{ color: T.muted, fontSize: 13, lineHeight: 1.55 }}>
           <div><b style={{ color: T.green }}>Free agent</b> — nobody owns him and his team hasn’t played yet this week. Add him instantly (you drop a player at the same position).</div>
           <div style={{ marginTop: 4 }}><b style={{ color: T.gold }}>On waivers</b> — his team has started playing this week, <i>or</i> he was just dropped. Put in a claim. Claims for players whose team played are processed at the weekly run (Wednesday 3:00 AM ET), and anyone nobody claims is a free agent after that. A <b style={{ color: T.cream }}>dropped player</b> is on waivers for 24 hours, and claims for him are processed exactly 24 hours after the drop.</div>
-          <div style={{ marginTop: 4 }}>List your choices <b style={{ color: T.cream }}>in order of preference</b> (same position). You get the first one still available and the rest are skipped, so you never lose the player you dropped for nothing. Each team gets one successful claim per pass through the order.</div>
+          <div style={{ marginTop: 4 }}>Your claims are <b style={{ color: T.cream }}>one list</b>, tried in order (#1 first, across all positions). You can drop the same player in several claims — for example #1 your RB for the best RB, #2 your WR for the best WR, #3 that same RB for the second-best RB — so you get the best WR before settling for the second-best RB. Each team gets one successful claim per pass through the order.</div>
         </div>
       </Panel>
 
-      <Panel title="Your claims" sub={myClaims.length ? 'The # is the order your claims are tried: #1 first, then #2, and so on — across ALL positions. If you’d rather have a new RB than a new WR, put the RB claim first. Grouped by the player you’re dropping; drag ⠿ to reorder.' : undefined}>
+      <Panel title="Your claims" sub={myClaims.length ? 'One list, tried in order: #1 first, then #2, and so on — across ALL positions. The same player can be dropped in more than one claim: for example #1 drop your RB for the best RB, #2 drop your WR for the best WR, #3 drop that same RB for the second-best RB. Drag ⠿ or use ↑ ↓ to reorder.' : undefined}>
         {myClaims.length === 0 && <div style={{ color: T.muted, fontSize: 13 }}>No claims queued.</div>}
-        <Sortable ids={claimGroups.map(g => g.drop.id)} disabled={busy} onReorder={(gids) => saveClaimOrder(gids.map(id => claimGroups.find(g => g.drop.id === id)).filter(Boolean))}
-          render={(gid, gi, gHandle) => { const g = claimGroups.find(x => x.drop.id === gid); if (!g) return null; return (
-          <div style={{ border: `1px solid ${T.line}`, borderRadius: 10, background: T.panel2, margin: '8px 0', padding: '6px 10px' }}>
-            <div className="flex items-center justify-between gap-2" style={{ padding: '2px 0 4px' }}>
-              <span style={{ fontSize: 14 }}><span style={{ color: T.red, fontWeight: 800 }}>Dropping:</span> {g.drop.open ? <><b>nobody</b> <span style={{ color: T.muted, fontSize: 12 }}>open {C.POS_LABEL[g.drop.pos]} spot</span></> : <><b>{g.drop.name}</b> <span style={{ color: T.muted, fontSize: 12 }}>{C.POS_LABEL[g.drop.pos]} · {g.drop.team}</span></>}
-                <div style={{ color: T.gold, fontSize: 12, fontWeight: 800 }}>{(() => { const a = claimNo.get(g.claims[0].id), z = claimNo.get(g.claims[g.claims.length - 1].id); return a === z ? `Claim #${a}` : `Claims #${a}–#${z}`; })()}</div></span>
+        <Sortable ids={myClaims.map(c => c.id)} disabled={busy} onReorder={(ids) => saveClaimOrder(ids)}
+          render={(id, i, handle) => { const c = myClaims.find(x => x.id === id); if (!c) return null; const dk = c.drop ? c.drop.id : 'open:' + c.add.pos; return (
+            <div className="flex items-center gap-2" style={{ borderLeft: `5px solid ${dropColor.get(dk) || T.gold}`, background: T.panel2, border: `1px solid ${T.line}`, borderLeftWidth: 5, borderLeftColor: dropColor.get(dk) || T.gold, borderLeftStyle: 'solid', borderRadius: 10, margin: '6px 0', padding: '8px 8px 8px 8px', fontSize: 14 }}>
+              <Btn small kind="red" disabled={busy} onClick={() => asTeam('removeClaim', { claimId: c.id }, 'Claim removed.')}>✕</Btn>
+              <span style={{ flex: 1, minWidth: 0 }}>
+                <span style={{ display: 'inline-block', minWidth: 34, textAlign: 'center', marginRight: 6, padding: '1px 6px', borderRadius: 6, background: 'rgba(240,180,41,0.16)', border: `1px solid ${T.gold}`, color: T.gold, fontWeight: 900, fontSize: 14 }}>#{claimNo.get(c.id)}</span><span style={{ color: T.green }}>+ {c.add.name}</span> <span style={{ color: T.muted, fontSize: 12 }}>{C.POS_LABEL[c.add.pos]} · {c.add.team}</span>
+                <div style={{ fontSize: 13, marginTop: 2 }}><span style={{ color: T.red, fontWeight: 800 }}>Dropping:</span> {c.drop ? <>{c.drop.name} <span style={{ color: T.muted, fontSize: 12 }}>{C.POS_LABEL[c.drop.pos]} · {c.drop.team}</span></> : <>nobody <span style={{ color: T.muted, fontSize: 12 }}>(open {C.POS_LABEL[c.add.pos]} spot)</span></>}</div>
+                <div style={{ color: T.muted, fontSize: 11 }}>{(() => { const inf = infoOf(c.add); return inf.status === 'waiver' ? `Processed ${relTime(inf.release)}` : `Free agent now — processed at the weekly run (${relTime(nextWeekly)})`; })()}</div>
+              </span>
               <span className="flex items-center gap-1">
-                {claimGroups.length > 1 && <>
-                  <Btn small kind="ghost" disabled={busy || gi === 0} onClick={() => saveClaimOrder(moveIn(claimGroups, gi, -1))}>↑</Btn>
-                  <Btn small kind="ghost" disabled={busy || gi === claimGroups.length - 1} onClick={() => saveClaimOrder(moveIn(claimGroups, gi, 1))}>↓</Btn>
-                  {gHandle}</>}
+                <Btn small kind="ghost" disabled={busy || i === 0} onClick={() => saveClaimOrder(moveIn(myClaims.map(x => x.id), i, -1))}>↑</Btn>
+                <Btn small kind="ghost" disabled={busy || i === myClaims.length - 1} onClick={() => saveClaimOrder(moveIn(myClaims.map(x => x.id), i, 1))}>↓</Btn>
+                {handle}
               </span>
             </div>
-            {g.claims.length > 1 && <div style={{ color: T.muted, fontSize: 11, marginBottom: 2 }}>{g.drop.open ? `Each one is added if you still have an open ${C.POS_LABEL[g.drop.pos]} spot when it’s processed, in this order.` : `Your choices for ${g.drop.name.split(' ').slice(-1)[0]}, best first — you get the first one still available.`}</div>}
-            <Sortable ids={g.claims.map(c => c.id)} disabled={busy} onReorder={(ids) => saveClaimOrder(claimGroups.map(x => (x === g ? { ...x, claims: ids.map(id => x.claims.find(c => c.id === id)).filter(Boolean) } : x)))}
-              render={(id, i, handle) => { const c = g.claims.find(x => x.id === id); if (!c) return null; return (
-                <div className="flex items-center gap-2" style={{ borderTop: i ? `1px solid ${T.line}` : 'none', padding: '7px 0', fontSize: 14 }}>
-                  <Btn small kind="red" disabled={busy} onClick={() => asTeam('removeClaim', { claimId: c.id }, 'Claim removed.')}>✕</Btn>
-                  <span style={{ flex: 1, minWidth: 0 }}><span style={{ display: 'inline-block', minWidth: 34, textAlign: 'center', marginRight: 6, padding: '1px 6px', borderRadius: 6, background: 'rgba(240,180,41,0.16)', border: `1px solid ${T.gold}`, color: T.gold, fontWeight: 900, fontSize: 14 }}>#{claimNo.get(c.id)}</span><span style={{ color: T.green }}>+ {c.add.name}</span> <span style={{ color: T.muted, fontSize: 12 }}>{c.add.team}</span>
-                    <div style={{ color: T.muted, fontSize: 11 }}>{(() => { const inf = infoOf(c.add); return inf.status === 'waiver' ? `Processed ${relTime(inf.release)}` : `Free agent now — processed at the weekly run (${relTime(nextWeekly)})`; })()}</div></span>
-                  <span className="flex items-center gap-1">
-                    <Btn small kind="ghost" disabled={busy || i === 0} onClick={() => saveClaimOrder(claimGroups.map(x => (x === g ? { ...x, claims: moveIn(x.claims, i, -1) } : x)))}>↑</Btn>
-                    <Btn small kind="ghost" disabled={busy || i === g.claims.length - 1} onClick={() => saveClaimOrder(claimGroups.map(x => (x === g ? { ...x, claims: moveIn(x.claims, i, 1) } : x)))}>↓</Btn>
-                    {handle}
-                  </span>
-                </div>
-              ); }} />
-          </div>
-        ); }} />
+          ); }} />
       </Panel>
 
       <Panel title="Just drop a player" sub="Drop someone without adding anyone (for example, a player whose team was eliminated). He goes on waivers for 24 hours and you get an open spot at that position — then add a free agent or put in a claim and choose “drop nobody”.">
@@ -555,7 +593,7 @@ function Waivers({ state, games, order, me, asTeam, busy }) {
                 </div>
                 {listMode === 'waiver' && <>
                 <div style={{ border: `1px solid ${T.line}`, borderRadius: 8, padding: '8px 10px', background: T.panel2 }}>
-                  <div style={{ color: T.muted, fontSize: 12, margin: '0 0 2px' }}>Your choices, best first. {adds.length > 0 && <>They’ll be added to your claims list as #{myClaims.length + 1}{adds.length > 1 ? `–#${myClaims.length + adds.length}` : ''} (or next to your other claims for the same drop) — then drag them where you want them.</>}</div>
+                  <div style={{ color: T.muted, fontSize: 12, margin: '0 0 2px' }}>Your choices, best first. {adds.length > 0 && <>They’ll be added to your claims list as #{myClaims.length + 1}{adds.length > 1 ? `–#${myClaims.length + adds.length}` : ''} at the end of your list — then drag them wherever you want. You can use the same dropped player again later for a different pick (for example, your second-best RB).</>}</div>
                   {adds.length === 0 && <div style={{ color: T.muted, fontSize: 13 }}>None yet — tap players in the list below.</div>}
                   {adds.length > 1 && <div style={{ color: T.muted, fontSize: 12 }}>Drag ⠿ to put them in your order of preference.</div>}
                   <Sortable ids={adds.map(p => p.id)} onReorder={(order) => setAdds(a => order.map(id => a.find(x => x.id === id)).filter(Boolean))} render={(id, i, handle) => { const p = adds.find(x => x.id === id); if (!p) return null; return (

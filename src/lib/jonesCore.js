@@ -274,6 +274,72 @@ export function computeStandings(state, games, now = Date.now()) {
   return out;
 }
 
+// ---------- Points history ----------
+// For one team: per position, who was on the roster each round and what they scored, which games are the ones that COUNT
+// (green) and which don't (red), and how many points each round added to the position. A player counts only once — his single best
+// game — and a position counts its best N players (RB and WR: the top two), so e.g. Gibbs 12 + Dowdle 14 beats McCaffrey 11,
+// and if Dowdle later scores 16 the position becomes Gibbs 12 + Dowdle 16 (never Dowdle twice).
+export function pointsHistory(state, games, teamId, now = Date.now()) {
+  const standings = computeStandings(state, games, now).find(x => x.teamId === teamId);
+  if (!standings) return null;
+  const rounds = sortedRounds(state);
+  const kickOf = {};
+  for (const g of Object.values(games || {})) { const t = Date.parse(g?.kickoff); if (g && g.round && t) kickOf[g.round] = Math.min(kickOf[g.round] ?? Infinity, t); }
+  const shown = rounds.filter(r => kickOf[r.id] != null && kickOf[r.id] <= now);
+  const rIdx = Object.fromEntries(rounds.map((r, i) => [r.id, i]));
+  const elim = eliminations(state, games);
+  const per = standings.per;
+  const bestOf = (games2) => games2.reduce((a, b) => (b.pts > a.pts ? b : a), games2[0]);
+  const byPos = {};
+  for (const pos of POSITIONS) {
+    const N = SLOT_COUNTS[pos];
+    const ids = new Set(Object.values(per).filter(x => x.player.pos === pos).map(x => x.player.id));
+    currentRoster(state, teamId).filter(p => p.pos === pos).forEach(p => ids.add(p.id));
+    // every player who was on this roster at the start of a shown round
+    for (const r of shown) for (const p of rosterAt(state, teamId, kickOf[r.id])) if (p.pos === pos) ids.add(p.id);
+    const players = [];
+    const playerObj = {};
+    for (const x of Object.values(per)) playerObj[x.player.id] = x.player;
+    for (const e of state.rosterLog || []) if (e.teamId === teamId && e.player.pos === pos) playerObj[e.player.id] = playerObj[e.player.id] || e.player;
+    // which players count, and with which game (same rule as computeStandings)
+    const ranked = [...ids].map(id => { const x = per[id]; return x ? { id, best: bestOf(x.games) } : null; }).filter(Boolean).sort((a, b) => b.best.pts - a.best.pts).slice(0, N);
+    const counted = new Map(ranked.map(r => [r.id, r.best]));
+    const total = ranked.reduce((sum, r) => sum + r.best.pts, 0);
+    const through = (ri) => { // the position's total using only games up to round index ri
+      const bests = Object.values(per).filter(x => x.player.pos === pos).map(x => {
+        const g = x.games.filter(gm => rIdx[gm.round] <= ri); return g.length ? bestOf(g).pts : null;
+      }).filter(v => v != null).sort((a, b) => b - a).slice(0, N);
+      return bests.reduce((a, b) => a + b, 0);
+    };
+    const gain = {}, running = {};
+    let prev = 0;
+    shown.forEach((r, i) => { const t = through(rIdx[r.id]); running[r.id] = t; gain[r.id] = t - prev; prev = t; });
+    for (const id of ids) {
+      const player = playerObj[id]; if (!player) continue;
+      const x = per[id];
+      const cells = {};
+      let first = Infinity;
+      for (const r of shown) {
+        const gs = x ? x.games.filter(gm => gm.round === r.id) : [];
+        const onRoster = rosterAt(state, teamId, kickOf[r.id]).some(p => p.id === id);
+        if (gs.length) {
+          const g = bestOf(gs);
+          cells[r.id] = { kind: 'score', pts: g.pts, counted: !!counted.get(id) && counted.get(id).gameId === g.gameId };
+          first = Math.min(first, rIdx[r.id]);
+        } else if (onRoster) {
+          const e = elim[fixAbbr(player.team)];
+          cells[r.id] = { kind: e && rIdx[r.id] > rIdx[e] ? 'out' : 'idle' };
+          first = Math.min(first, rIdx[r.id]);
+        }
+      }
+      players.push({ player, cells, counts: counted.has(id) ? counted.get(id).pts : 0, isCounted: counted.has(id), current: currentRoster(state, teamId).some(p => p.id === id), first });
+    }
+    players.sort((a, b) => a.first - b.first || (b.counts - a.counts) || a.player.name.localeCompare(b.player.name));
+    byPos[pos] = { total, need: N, players, gain, running };
+  }
+  return { rounds: shown, byPos, total: standings.total };
+}
+
 // ---------- Waiver priority ----------
 // "Lowest score gets the first pick". In the FIRST round (Wild Card weekend, or Week 13 in the beta) some teams'
 // players are on a bye, so raw totals aren't fair: priority is POINTS PER POSITION THAT PLAYED (lowest first).

@@ -227,6 +227,15 @@ function PointsHistory({ state, games, teamId }) {
   );
 }
 
+// "Justin Fields" -> "Fields, Justin" (suffixes kept: "Burden, Luther III"); defenses stay as they are. The waiver lists sort the same way.
+const NAME_SUFFIX = /^(jr\.?|sr\.?|ii|iii|iv|v)$/i;
+const lastFirst = (p) => {
+  if (!p || p.pos === 'DST') return p?.name || '';
+  const w = p.name.trim().split(/\s+/); const core = w.filter(x => !NAME_SUFFIX.test(x)); const suf = w.filter(x => NAME_SUFFIX.test(x));
+  if (core.length < 2) return p.name;
+  return `${core[core.length - 1]}, ${core.slice(0, -1).join(' ')}${suf.length ? ' ' + suf.join(' ') : ''}`;
+};
+
 function Standings({ state, standings, order, me, games }) {
   const prio = Object.fromEntries(order.map(o => [o.teamId, o.priority]));
   const rows = [...standings].sort((a, b) => b.total - a.total || b.played - a.played);
@@ -234,6 +243,9 @@ function Standings({ state, standings, order, me, games }) {
   const ranked = rows.map((r, i) => { if (last === null || r.total !== last) rank = i + 1; last = r.total; return { ...r, rank }; });
   const cols = [['QB', 0], ['RB', 0], ['RB', 1], ['WR', 0], ['WR', 1], ['TE', 0], ['K', 0], ['DST', 0]];
   const [openTeams, setOpenTeams] = useState([]); // teams whose roster is expanded
+  const [detail, setDetail] = useState(true); // true = every player who contributed (or is on the roster) in each position; false = just the counted slots
+  const hist = useMemo(() => Object.fromEntries((state.teams || []).map(t => [t.id, C.pointsHistory(state, games, t.id, Date.now())])), [state, games]);
+  const roundName = (rid) => state.config.rounds.find(r => r.id === rid)?.label || rid;
   const toggleTeam = (id) => setOpenTeams(o => (o.includes(id) ? o.filter(x => x !== id) : [...o, id]));
   const allowed = C.allowedTeams(state);
   const gl = Object.values(games).filter(g => !allowed || allowed.includes(g.home) || allowed.includes(g.away));
@@ -253,13 +265,15 @@ function Standings({ state, standings, order, me, games }) {
           </div>
         </Panel>
       )}
-      <Panel title="Standings" sub="Tap a team name to see its roster. Your team score is the total of your 8 positions. Each position counts its single best game while on your roster (a player’s games don’t pile up). Higher is better.">
+      <Panel title="Standings" sub="Tap a team name for its roster and week-by-week points. Your team score is the total of your 8 positions. Each position counts its single best game while on your roster (a player’s games don’t pile up). Higher is better."
+        right={<button type="button" onClick={() => setDetail(d => !d)} style={{ border: `1px solid ${T.gold}`, color: T.gold, borderRadius: 8, padding: '5px 9px', fontSize: 12, fontWeight: 800, background: 'transparent' }}>{detail ? 'Compact view' : 'Show history'}</button>}>
+        {detail && <div style={{ color: T.muted, fontSize: 12, marginBottom: 8 }}>Every player who scored for a position, plus who is on the roster now. <b style={{ color: T.green }}>Green</b> = counts toward the total · <b style={{ color: T.red }}>Red</b> = scored but doesn’t count · <b style={{ color: T.cream }}>now</b> = on the roster today · <b style={{ color: '#E8837A' }}>dropped</b> = no longer on the roster (his points can still count).</div>}
         <div style={{ overflowX: 'auto' }}>
-          <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13, minWidth: 760 }}>
+          <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13, minWidth: detail ? 1100 : 760 }}>
             <thead>
               <tr style={{ color: T.muted, fontSize: 11, textTransform: 'uppercase' }}>
                 <th align="left" style={{ padding: '4px 6px' }}>#</th><th align="left">Team</th><th>Total</th>
-                {cols.map(([p, i], k) => <th key={k}>{C.POS_LABEL[p]}{C.SLOT_COUNTS[p] > 1 ? i + 1 : ''}</th>)}
+                {detail ? C.POSITIONS.map(pos => <th key={pos}>{C.POS_LABEL[pos]}</th>) : cols.map(([p, i], k) => <th key={k}>{C.POS_LABEL[p]}{C.SLOT_COUNTS[p] > 1 ? i + 1 : ''}</th>)}
                 <th title="Waiver priority for the next run (1 = first pick)">Waiver #</th>
               </tr>
             </thead>
@@ -274,7 +288,28 @@ function Standings({ state, standings, order, me, games }) {
                     <td style={{ padding: '8px 6px', fontWeight: 800, color: r.rank === 1 ? T.gold : T.cream }}>{r.rank}</td>
                     <td style={{ whiteSpace: 'nowrap', paddingRight: 8 }}><button type="button" onClick={() => toggleTeam(r.teamId)} aria-expanded={isOpen} style={{ textAlign: 'left', color: T.cream, background: 'transparent', border: 'none', padding: 0, cursor: 'pointer' }}><b style={{ textDecoration: 'underline', textDecorationColor: T.gold, textUnderlineOffset: 3 }}>{t?.name}</b> <span style={{ color: T.gold, fontSize: 11 }}>{isOpen ? '▲' : '▼'}</span><div style={{ color: T.muted, fontSize: 11 }}>{t?.owner}</div></button></td>
                     <td align="center" style={{ fontWeight: 900, fontSize: 18, color: T.gold }}>{C.fmtPts(r.total)}</td>
-                    {cols.map(([p, i], k) => {
+                    {detail && C.POSITIONS.map(pos => {
+                      const b = hist[r.teamId]?.byPos?.[pos];
+                      const lines = (b?.players || []).filter(x => x.isCounted || x.current || Object.values(x.cells).some(c => c.kind === 'score'));
+                      const bestCell = (x) => Object.entries(x.cells).filter(([, c]) => c.kind === 'score').sort((a, z) => z[1].pts - a[1].pts)[0];
+                      const rows2 = lines.map(x => { const bc = bestCell(x); return { x, pts: x.isCounted ? x.counts : (bc ? bc[1].pts : null), rid: bc ? bc[0] : null }; })
+                        .sort((a, z) => (z.x.isCounted - a.x.isCounted) || ((z.pts ?? -1) - (a.pts ?? -1)));
+                      return (
+                        <td key={pos} style={{ verticalAlign: 'top', padding: '6px 3px', minWidth: 128 }}>
+                          {rows2.length === 0 && <div align="center" style={{ color: T.muted }}>–</div>}
+                          {rows2.map(({ x, pts, rid }) => (
+                            <div key={x.player.id} style={{ display: 'flex', gap: 4, alignItems: 'flex-start', margin: '0 0 4px', opacity: 1 }}>
+                              <span style={{ minWidth: 30, textAlign: 'center', borderRadius: 5, padding: '1px 3px', fontWeight: 800, fontSize: 12, background: x.isCounted ? 'rgba(63,191,106,0.20)' : pts == null ? 'transparent' : 'rgba(229,72,58,0.16)', border: `1px solid ${x.isCounted ? T.green : pts == null ? T.line : T.red}`, color: x.isCounted ? T.green : pts == null ? T.muted : '#E8837A' }}>{pts == null ? '–' : C.fmtPts(pts)}</span>
+                              <span style={{ minWidth: 0, lineHeight: 1.15 }}>
+                                <div style={{ fontSize: 11, fontWeight: 700, maxWidth: 96, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{x.player.name}</div>
+                                <div style={{ fontSize: 9.5, color: T.muted, maxWidth: 96, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{rid ? roundName(rid) + ' · ' : ''}<span style={{ color: x.current ? T.cream : '#E8837A', fontWeight: 800 }}>{x.current ? 'now' : 'dropped'}</span></div>
+                              </span>
+                            </div>
+                          ))}
+                        </td>
+                      );
+                    })}
+                    {!detail && cols.map(([p, i], k) => {
                       const s = r.slots[p][i];
                       return <td key={k} align="center" style={{ padding: '4px 2px' }}>{s ? <><div style={{ fontWeight: 800 }}>{C.fmtPts(s.pts)}</div><div style={{ color: T.muted, fontSize: 10, maxWidth: 80, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{s.name}</div></> : <span style={{ color: T.muted }}>–</span>}</td>;
                     })}
@@ -623,12 +658,12 @@ function Waivers({ state, games, order, me, asTeam, busy }) {
                     {loading && !availableAtPos.length && <div style={{ padding: 10, color: T.muted, fontSize: 13 }}>Loading players…</div>}
                     {listMode === 'free' && shown.map(p => (
                       <div key={p.id} className="flex items-center justify-between gap-2 w-full" style={{ padding: '7px 10px', borderBottom: `1px solid ${T.line}`, color: T.cream, fontSize: 14 }}>
-                        <span style={{ minWidth: 0 }}>{p.name} <span style={{ color: T.muted, fontSize: 12 }}>{p.team}</span></span>
+                        <span style={{ minWidth: 0 }}>{lastFirst(p)} <span style={{ color: T.muted, fontSize: 12 }}>{p.team}</span></span>
                         <Btn small kind="green" disabled={busy} onClick={() => addFree(p)}>Add now</Btn>
                       </div>))}
                     {listMode === 'waiver' && shown.map(p => { const idx = adds.findIndex(x => x.id === p.id); const on = idx >= 0; const inf = infoOf(p); return (
                       <button type="button" key={p.id} onClick={() => toggleAdd(p)} className="flex items-center justify-between w-full text-left" style={{ padding: '9px 10px', borderBottom: `1px solid ${T.line}`, background: on ? 'rgba(67,196,111,0.14)' : 'transparent', color: T.cream, fontSize: 14 }}>
-                        <span><span style={{ display: 'inline-block', width: 22, color: on ? T.green : T.muted, fontWeight: 800 }}>{on ? idx + 1 : '＋'}</span>{p.name}</span>
+                        <span><span style={{ display: 'inline-block', width: 22, color: on ? T.green : T.muted, fontWeight: 800 }}>{on ? idx + 1 : '＋'}</span>{lastFirst(p)}</span>
                         <span style={{ color: T.muted, fontSize: 12, textAlign: 'right' }}>{p.team}<div style={{ fontSize: 11 }}>{inf.release ? `until ${relTime(inf.release)}` : ''}</div></span>
                       </button>); })}
                     {!loading && shown.length === 0 && <div style={{ padding: 10, color: T.muted, fontSize: 13 }}>{listMode === 'free' ? `No free-agent ${C.POS_LABEL[drop.pos]}s match.` : `No ${C.POS_LABEL[drop.pos]}s on waivers match.`}</div>}

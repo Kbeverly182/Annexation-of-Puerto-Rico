@@ -507,6 +507,10 @@ function Waivers({ state, games, order, me, asTeam, busy }) {
   const players = useMemo(() => allPlayers.filter(p => (!allowed || allowed.includes(p.team)) && !elim[C.fixAbbr(p.team)]), [allPlayers, state.config.allowedTeams, elim]);
   const roster = C.currentRoster(state, me.id);
   const owned = useMemo(() => new Set([...C.ownerMap(state).keys()]), [state]);
+  // Drop menus: players whose NFL team is eliminated show in red (and say so, for phones that ignore option colors).
+  const isOut = p => !!elim[C.fixAbbr(p.team)];
+  const dropOpt = p => <option key={p.id} value={p.id} style={isOut(p) ? { color: '#FF6B5E', fontWeight: 700 } : undefined}>{isOut(p) ? '☠️ ' : ''}{C.POS_LABEL[p.pos]} — {p.name} ({p.team}){isOut(p) ? ' — ELIMINATED ☠️' : ''}</option>;
+  const selStyle = id => { const pl = roster.find(p => p.id === id); return pl && isOut(pl) ? { ...inputStyle, color: '#FF6B5E', fontWeight: 700 } : inputStyle; };
   const [dropId, setDropId] = useState('');
   const [adds, setAdds] = useState([]); // ordered choices for the one player being dropped
   const [fq, setFq] = useState('');
@@ -616,9 +620,9 @@ function Waivers({ state, games, order, me, asTeam, busy }) {
       <Panel title="Just drop a player" sub="Drop someone without adding anyone (for example, a player whose team was eliminated). He goes on waivers for 24 hours and you get an open spot at that position — then add a free agent or put in a claim and choose “drop nobody”.">
         {roster.length === 0 ? <div style={{ color: T.muted }}>Your roster is empty.</div> : (
           <div className="flex gap-2">
-            <select value={justDrop} onChange={e => setJustDrop(e.target.value)} style={inputStyle}>
+            <select value={justDrop} onChange={e => setJustDrop(e.target.value)} style={selStyle(justDrop)}>
               <option value="">Drop…</option>
-              {C.POSITIONS.flatMap(pos => roster.filter(p => p.pos === pos)).map(p => <option key={p.id} value={p.id}>{C.POS_LABEL[p.pos]} — {p.name} ({p.team})</option>)}
+              {C.POSITIONS.flatMap(pos => roster.filter(p => p.pos === pos)).map(p => dropOpt(p))}
             </select>
             <Btn kind="red" disabled={!justDrop || busy} onClick={async () => {
               const pl = roster.find(p => p.id === justDrop); if (!pl) return;
@@ -632,10 +636,10 @@ function Waivers({ state, games, order, me, asTeam, busy }) {
       <Panel title="Add a player" sub="Step 1: who do you drop (or “drop nobody” if you have an open spot)? Step 2: pick a free agent to add right now, or put in claims for players on waivers.">
         {roster.length === 0 && !Object.keys(openSp).length ? <div style={{ color: T.muted }}>Your roster is empty.</div> : (
           <div className="space-y-2">
-            <select value={dropId} onChange={e => { setDropId(e.target.value); setAdds([]); }} style={inputStyle}>
+            <select value={dropId} onChange={e => { setDropId(e.target.value); setAdds([]); }} style={selStyle(dropId)}>
               <option value="">1 · Drop…</option>
               {C.POSITIONS.filter(pos => openSp[pos]).map(pos => <option key={'open:' + pos} value={'open:' + pos}>{C.POS_LABEL[pos]} — drop nobody (you have {openSp[pos]} open {C.POS_LABEL[pos]} spot{openSp[pos] === 1 ? '' : 's'})</option>)}
-              {C.POSITIONS.flatMap(pos => roster.filter(p => p.pos === pos)).map(p => <option key={p.id} value={p.id}>{C.POS_LABEL[p.pos]} — {p.name} ({p.team})</option>)}
+              {C.POSITIONS.flatMap(pos => roster.filter(p => p.pos === pos)).map(p => dropOpt(p))}
             </select>
             {drop && (
               <>

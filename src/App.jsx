@@ -10,12 +10,13 @@ import PoultryBowl from './pages/PoultryBowl';
 import JonesLanding from './pages/JonesLanding';
 import JonesLeague from './pages/JonesLeague';
 import Boxes from './pages/Boxes';
+import SiteLink from './components/SiteLink';
 
 export default function App() {
   return (
     <HashRouter>
       <Routes>
-        <Route path="/" element={<Landing />} />
+        <Route path="/" element={<><Landing /><SiteLink /></>} />
         <Route path="/survivor" element={<SurvivorPool />} />
         <Route path="/revival" element={<RevivalSurvivorPool />} />
         <Route path="/confidence" element={<ConfidencePool />} />

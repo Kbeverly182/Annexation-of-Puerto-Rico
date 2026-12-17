@@ -191,7 +191,7 @@ function PointsHistory({ state, games, teamId }) {
   return (
     <div style={{ marginTop: 14 }}>
       <div style={{ color: T.gold, fontWeight: 800, fontSize: 14, textTransform: 'uppercase', letterSpacing: 0.5 }}>Points history</div>
-      <div style={{ color: T.muted, fontSize: 12, margin: '2px 0 8px' }}><b style={{ color: T.green }}>Green</b> = points that count toward the total · <b style={{ color: T.red }}>Red</b> = scored, but doesn’t count (each player counts once, his best game, and RB/WR count the top two) · <b style={{ color: T.cream }}>Gained</b> = what that round added to the position.</div>
+      <div style={{ color: T.muted, fontSize: 12, margin: '2px 0 8px' }}><b style={{ color: T.green }}>Green</b> = points that count toward the total · <b style={{ color: T.red }}>Red</b> = scored, but doesn’t count (each player counts once, his best game, and RB/WR count the top two) · <b style={{ color: T.cream }}>Gained</b> = what that round added to the position · <b style={{ color: T.blue, textShadow: `0 0 8px ${T.blue}` }}>Glowing blue</b> = on your roster right now.</div>
       <div className="space-y-3">
         {C.POSITIONS.map(pos => { const b = h.byPos[pos]; if (!b.players.length) return null; return (
           <div key={pos} style={{ border: `1px solid ${T.line}`, borderRadius: 10, background: T.panel2, padding: '8px 8px 6px', overflowX: 'auto' }}>
@@ -207,7 +207,9 @@ function PointsHistory({ state, games, teamId }) {
               <tbody>
                 {b.players.map(x => (
                   <tr key={x.player.id}>
-                    <td style={{ whiteSpace: 'nowrap', paddingRight: 6 }}>{x.player.name} <span style={{ color: T.muted, fontSize: 10 }}>{x.player.team}{x.current ? '' : ' · dropped'}</span></td>
+                    <td style={{ whiteSpace: 'nowrap', paddingRight: 6 }}>{x.current
+                      ? <span style={{ display: 'inline-block', padding: '3px 8px', borderRadius: 8, background: 'rgba(91,155,255,0.18)', border: `1px solid ${T.blue}`, color: '#CFE2FF', fontWeight: 800, boxShadow: `0 0 8px 1px ${T.blue}, 0 0 16px 2px rgba(91,155,255,0.45)` }}>{x.player.name} <span style={{ color: '#9CC2FF', fontSize: 10, fontWeight: 600 }}>{x.player.team}</span></span>
+                      : <>{x.player.name} <span style={{ color: T.muted, fontSize: 10 }}>{x.player.team} · dropped</span></>}</td>
                     {h.rounds.map(r => { const c = x.cells[r.id]; if (!c) return <td key={r.id} />;
                       if (c.kind !== 'score') return <td key={r.id} align="center" style={{ color: T.muted, fontSize: 11 }}>{c.kind === 'out' ? 'out' : '—'}</td>;
                       const k = c.counted ? G : R;

@@ -3,6 +3,8 @@ import { Link } from 'react-router-dom';
 import { Plus, X, ChevronLeft, ChevronRight, ChevronDown, Users, Loader2, Lock, UserCircle, ArrowLeft, Trophy, Check, AlertTriangle, Download, RefreshCw, Coins, Info, Pencil, BarChart3, Mail, Copy } from 'lucide-react';
 import { TEAMS, TEAM_MAP, WEEKS, ALL_WEEKS, weekLabel, weeksForSeason, isPreseasonWeek } from '../lib/teams';
 import { uid, hashPin, defaultSeasonYear } from '../lib/utils';
+import { useNflCurrentWeek } from '../lib/currentWeek';
+import { useWeekGuard } from '../lib/weekGuard';
 import { apiGetPool, apiGetPoolIfChanged, apiSavePool, mergePoolData } from '../lib/api';
 import { useEspnSchedule, buildScoreboardUrl } from '../lib/espnSchedule';
 import { useNflRosters } from '../lib/rosters';
@@ -116,7 +118,9 @@ export default function LineupPool() {
   const [loadRetryTick, setLoadRetryTick] = useState(0);
   const [saveError, setSaveError] = useState(false);
   const [justSaved, setJustSaved] = useState(false);
-  const [viewWeek, setViewWeek] = useState(1);
+  const currentWeek = useNflCurrentWeek(); // decided by today's date — nobody sets it by hand
+  const [viewWeek, setViewWeek] = useState(currentWeek);
+  const { guard: weekGuard, modal: weekGuardModal } = useWeekGuard(currentWeek, viewWeek, setViewWeek);
   const [newName, setNewName] = useState('');
   const [newRealName, setNewRealName] = useState('');
   const [newEmail, setNewEmail] = useState('');
@@ -196,7 +200,7 @@ export default function LineupPool() {
         const remote = await apiGetPool(POOL_KEY);
         const parsed = remote || emptyData();
         setData(parsed);
-        setViewWeek(parsed.currentWeek || 1);
+        setViewWeek(currentWeek);
       } catch (e) {
         // Couldn't reach the database. Do NOT fall back to an empty pool here — an empty-looking
         // page that someone then saves to would overwrite the real data. Show a retry screen instead.
@@ -215,7 +219,7 @@ export default function LineupPool() {
         const remote = await apiGetPool(POOL_KEY);
         const parsed = remote || emptyData();
         setData(parsed);
-        setViewWeek(parsed.currentWeek || 1);
+        setViewWeek(currentWeek);
         setLoadError(false);
       } catch (e) {
         setLoadRetryTick(n => n + 1);
@@ -561,16 +565,16 @@ export default function LineupPool() {
     const oldValue = weekPicks[slotKey];
     if (!oldValue) {
       // Filling a slot that was empty — no confirmation needed, this is a first-time pick.
-      setSlot(viewWeek, pid, slotKey, value);
+      weekGuard(viewWeek, () => setSlot(viewWeek, pid, slotKey, value));
       return;
     }
     // Replacing a pick that was already sitting in this slot — always confirm, every time,
     // not just the first swap. (Submission status doesn't factor in here at all anymore —
     // that's tracked separately for the Submit button's own grey/orange state.)
-    setSlotPickConfirm({
+    weekGuard(viewWeek, () => setSlotPickConfirm({
       pid, slotKey, position, value, label, participantName,
       oldValue, oldLabel: playerLabel(oldValue, position),
-    });
+    }));
   };
   const confirmSlotPick = () => {
     if (!slotPickConfirm) return;
@@ -706,8 +710,8 @@ export default function LineupPool() {
   };
   const usedHistoryByParticipant = (pid) => {
     const rows = [];
-    for (const w of weeksForSeason(data.currentWeek)) {
-      if (w >= data.currentWeek) continue;
+    for (const w of weeksForSeason(currentWeek)) {
+      if (w >= currentWeek) continue;
       const weekPicks = data.picks[w]?.[pid];
       if (!weekPicks) continue;
       SLOTS.forEach(s => {
@@ -727,14 +731,14 @@ export default function LineupPool() {
 
   // Season-long pick history for ANY participant — what the Season Leaderboard's "tap a name"
   // view uses. Deliberately stops at the current week: only fully-past weeks (strictly before
-  // data.currentWeek) are settled, so that's all this shows for anyone else — no need to reveal
+  // currentWeek) are settled, so that's all this shows for anyone else — no need to reveal
   // the in-progress week's picks here at all, even once locked, since you can already see
   // everyone's current-week picks in Week Standings once they lock. Keeps this view simple and
   // never shows anything that isn't fully final.
   const seasonHistoryByParticipant = (pid) => {
     const rows = [];
-    for (const w of weeksForSeason(data.currentWeek)) {
-      if (w >= data.currentWeek) continue;
+    for (const w of weeksForSeason(currentWeek)) {
+      if (w >= currentWeek) continue;
       const weekPicks = data.picks[w]?.[pid];
       if (!weekPicks) continue;
       SLOTS.forEach(s => {
@@ -1273,10 +1277,10 @@ export default function LineupPool() {
           <div className="text-right shrink-0">
             <div className="font-mono text-xs uppercase tracking-widest" style={{ color: '#8A9A90' }}>Current Week</div>
             <div className="font-display text-3xl leading-none" style={{ color: '#8A9A90', letterSpacing: '1px', textShadow: '0 0 24px #8A9A9055' }}>
-              {isPreseasonWeek(data.currentWeek) ? (
-                <>PRE {data.currentWeek - 100}<span style={{ color: '#5C6862', fontSize: '0.5em' }}> / 3</span></>
+              {isPreseasonWeek(currentWeek) ? (
+                <>PRE {currentWeek - 100}<span style={{ color: '#5C6862', fontSize: '0.5em' }}> / 3</span></>
               ) : (
-                <>{String(data.currentWeek).padStart(2, '0')}<span style={{ color: '#5C6862', fontSize: '0.5em' }}> / 18</span></>
+                <>{String(currentWeek).padStart(2, '0')}<span style={{ color: '#5C6862', fontSize: '0.5em' }}> / 18</span></>
               )}
             </div>
           </div>
@@ -1620,7 +1624,7 @@ export default function LineupPool() {
                       style={{
                         background: w === viewWeek ? '#8A9A90' : '#1F2B25',
                         color: w === viewWeek ? '#0F1614' : '#8A9A90',
-                        border: w === data.currentWeek ? '1px solid #8A9A90' : '1px solid #2A3830',
+                        border: w === currentWeek ? '1px solid #8A9A90' : '1px solid #2A3830',
                         fontWeight: w === viewWeek ? 700 : 400,
                       }}
                     >
@@ -1639,9 +1643,9 @@ export default function LineupPool() {
                   style={{ color: '#8A9A90' }}
                 ><ChevronRight size={18} /></button>
               </div>
-              {viewWeek !== data.currentWeek && (
-                <button onClick={() => setCurrentWeek(viewWeek)} className="font-mono text-xs underline" style={{ color: '#8A9A90' }}>
-                  Set week {weekLabel(viewWeek)} as current week
+              {viewWeek !== currentWeek && (
+                <button onClick={() => setViewWeek(currentWeek)} className="font-mono text-xs underline" style={{ color: '#8A9A90' }}>
+                  Viewing a different week — back to this week (Week {weekLabel(currentWeek)})
                 </button>
               )}
               {isAdmin && (
@@ -2433,6 +2437,8 @@ export default function LineupPool() {
           </div>
         </div>
       )}
+
+      {weekGuardModal}
 
       <PoolChat
         messages={data.chatMessages || []}

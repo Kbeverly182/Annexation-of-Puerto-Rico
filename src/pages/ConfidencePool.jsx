@@ -3,6 +3,8 @@ import { Link } from 'react-router-dom';
 import { Plus, X, ChevronLeft, ChevronRight, ChevronUp, ChevronDown, Users, Loader2, RefreshCw, AlertCircle, Lock, UserCircle, ArrowLeft, ListOrdered, Trophy, Check, Download, Coins, Pencil, GripVertical, Mail, Copy, Hash } from 'lucide-react';
 import { WEEKS, ALL_WEEKS, weekLabel, weeksForSeason, isPreseasonWeek } from '../lib/teams';
 import { uid, hashPin, defaultSeasonYear } from '../lib/utils';
+import { useNflCurrentWeek } from '../lib/currentWeek';
+import { useWeekGuard } from '../lib/weekGuard';
 import { apiGetPool, apiGetPoolIfChanged, apiSavePool, mergePoolData } from '../lib/api';
 import { useEspnSchedule, fetchWeekResults, fetchWeekOdds } from '../lib/espnSchedule';
 import { useAdminMode } from '../lib/admin';
@@ -87,7 +89,9 @@ export default function ConfidencePool() {
   const [loadError, setLoadError] = useState(false); // true = couldn't reach the database (NOT the same as an empty pool)
   const [loadRetryTick, setLoadRetryTick] = useState(0);
   const [saveError, setSaveError] = useState(false);
-  const [viewWeek, setViewWeek] = useState(1);
+  const currentWeek = useNflCurrentWeek(); // decided by today's date — nobody sets it by hand
+  const [viewWeek, setViewWeek] = useState(currentWeek);
+  const { guard: weekGuard, modal: weekGuardModal } = useWeekGuard(currentWeek, viewWeek, setViewWeek);
   const [newName, setNewName] = useState('');
   const [newRealName, setNewRealName] = useState('');
   const [newEmail, setNewEmail] = useState('');
@@ -211,7 +215,7 @@ export default function ConfidencePool() {
         const remote = await apiGetPool(POOL_KEY);
         const parsed = remote || emptyData();
         setData(parsed);
-        setViewWeek(parsed.currentWeek || 1);
+        setViewWeek(currentWeek);
       } catch (e) {
         // Couldn't reach the database. Do NOT fall back to an empty pool here — an empty-looking
         // page that someone then saves to would overwrite the real data. Show a retry screen instead.
@@ -230,7 +234,7 @@ export default function ConfidencePool() {
         const remote = await apiGetPool(POOL_KEY);
         const parsed = remote || emptyData();
         setData(parsed);
-        setViewWeek(parsed.currentWeek || 1);
+        setViewWeek(currentWeek);
         setLoadError(false);
       } catch (e) {
         setLoadRetryTick(n => n + 1);
@@ -687,7 +691,9 @@ export default function ConfidencePool() {
     return repositionMissed(raw, winners, closedCheck);
   };
 
-  const setWinner = (week, pid, gameId, abbr) => {
+  // Every way of entering a pick goes through weekGuard, which asks for an extra confirmation when the week isn't the current one.
+  const setWinner = (week, pid, gameId, abbr) => weekGuard(week, () => setWinnerNow(week, pid, gameId, abbr));
+  const setWinnerNow = (week, pid, gameId, abbr) => {
     const next = { ...data, picks: { ...data.picks } };
     next.picks[week] = { ...(next.picks[week] || {}) };
     const prevEntry = next.picks[week][pid] || {};
@@ -705,7 +711,8 @@ export default function ConfidencePool() {
     }
   };
 
-  const setTiebreaker = (week, pid, value) => {
+  const setTiebreaker = (week, pid, value) => weekGuard(week, () => setTiebreakerNow(week, pid, value));
+  const setTiebreakerNow = (week, pid, value) => {
     const next = { ...data, picks: { ...data.picks } };
     next.picks[week] = { ...(next.picks[week] || {}) };
     const prevEntry = next.picks[week][pid] || {};
@@ -726,7 +733,8 @@ export default function ConfidencePool() {
 
   // Persists a fully-formed new order for one entrant/week directly (used once a pointer drag
   // finishes, since by then we already have the exact final array rather than a from/to index pair).
-  const commitOrder = (week, pid, newOrder) => {
+  const commitOrder = (week, pid, newOrder) => weekGuard(week, () => commitOrderNow(week, pid, newOrder));
+  const commitOrderNow = (week, pid, newOrder) => {
     const next = { ...data, picks: { ...data.picks } };
     next.picks[week] = { ...(next.picks[week] || {}) };
     const prevEntry = next.picks[week][pid] || {};
@@ -1162,10 +1170,10 @@ export default function ConfidencePool() {
           <div className="text-right shrink-0">
             <div className="font-mono text-xs uppercase tracking-widest" style={{ color: '#8A9A90' }}>Current Week</div>
             <div className="font-display text-3xl leading-none" style={{ color: '#E8A23D', letterSpacing: '1px', textShadow: '0 0 24px #E8A23D55' }}>
-              {isPreseasonWeek(data.currentWeek) ? (
-                <>PRE {data.currentWeek - 100}<span style={{ color: '#5C6862', fontSize: '0.5em' }}> / 3</span></>
+              {isPreseasonWeek(currentWeek) ? (
+                <>PRE {currentWeek - 100}<span style={{ color: '#5C6862', fontSize: '0.5em' }}> / 3</span></>
               ) : (
-                <>{String(data.currentWeek).padStart(2, '0')}<span style={{ color: '#5C6862', fontSize: '0.5em' }}> / 18</span></>
+                <>{String(currentWeek).padStart(2, '0')}<span style={{ color: '#5C6862', fontSize: '0.5em' }}> / 18</span></>
               )}
             </div>
           </div>
@@ -1539,7 +1547,7 @@ export default function ConfidencePool() {
                       style={{
                         background: w === viewWeek ? '#E8A23D' : '#1F2B25',
                         color: w === viewWeek ? '#0F1614' : '#8A9A90',
-                        border: w === data.currentWeek ? '1px solid #E8A23D' : '1px solid #2A3830',
+                        border: w === currentWeek ? '1px solid #E8A23D' : '1px solid #2A3830',
                         fontWeight: w === viewWeek ? 700 : 400,
                       }}
                     >
@@ -1558,9 +1566,9 @@ export default function ConfidencePool() {
                   style={{ color: '#8A9A90' }}
                 ><ChevronRight size={18} /></button>
               </div>
-              {viewWeek !== data.currentWeek && (
-                <button onClick={() => setCurrentWeek(viewWeek)} className="font-mono text-xs underline" style={{ color: '#E8A23D' }}>
-                  Set week {weekLabel(viewWeek)} as current week
+              {viewWeek !== currentWeek && (
+                <button onClick={() => setViewWeek(currentWeek)} className="font-mono text-xs underline" style={{ color: '#E8A23D' }}>
+                  Viewing a different week — back to this week (Week {weekLabel(currentWeek)})
                 </button>
               )}
             </div>
@@ -2168,6 +2176,8 @@ export default function ConfidencePool() {
           </div>
         </div>
       )}
+
+      {weekGuardModal}
 
       <PoolChat
         messages={data.chatMessages || []}

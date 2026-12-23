@@ -3,6 +3,8 @@ import { Link } from 'react-router-dom';
 import { Plus, X, Check, Minus, Skull, Bomb, Trophy, Pencil, ChevronLeft, ChevronRight, Users, Loader2, RefreshCw, AlertCircle, Lock, UserCircle, ArrowLeft, Download, Coins, Mail, Copy } from 'lucide-react';
 import { TEAMS, TEAM_MAP, WEEKS, ALL_WEEKS, weekLabel, weeksForSeason, isPreseasonWeek } from '../lib/teams';
 import { uid, hashPin, defaultSeasonYear } from '../lib/utils';
+import { useNflCurrentWeek } from '../lib/currentWeek';
+import { useWeekGuard } from '../lib/weekGuard';
 import { apiGetPool, apiGetPoolIfChanged, apiSavePool, mergePoolData } from '../lib/api';
 import { useEspnSchedule, fetchWeekResults, fetchWeekOdds } from '../lib/espnSchedule';
 import { useAdminMode } from '../lib/admin';
@@ -55,7 +57,9 @@ export default function SurvivorPool() {
   const [loadError, setLoadError] = useState(false); // true = couldn't reach the database (NOT the same as an empty pool)
   const [loadRetryTick, setLoadRetryTick] = useState(0);
   const [saveError, setSaveError] = useState(false);
-  const [viewWeek, setViewWeek] = useState(1);
+  const currentWeek = useNflCurrentWeek(); // decided by today's date — nobody sets it by hand
+  const [viewWeek, setViewWeek] = useState(currentWeek);
+  const { guard: weekGuard, modal: weekGuardModal } = useWeekGuard(currentWeek, viewWeek, setViewWeek);
   const [newName, setNewName] = useState('');
   const [newRealName, setNewRealName] = useState('');
   const [newEmail, setNewEmail] = useState('');
@@ -132,7 +136,7 @@ export default function SurvivorPool() {
         const remote = await apiGetPool(POOL_KEY);
         const parsed = remote || emptyData();
         setData(parsed);
-        setViewWeek(parsed.currentWeek || 1);
+        setViewWeek(currentWeek);
       } catch (e) {
         // Couldn't reach the database. Do NOT fall back to an empty pool here — an empty-looking
         // page that someone then saves to would overwrite the real data. Show a retry screen instead.
@@ -151,7 +155,7 @@ export default function SurvivorPool() {
         const remote = await apiGetPool(POOL_KEY);
         const parsed = remote || emptyData();
         setData(parsed);
-        setViewWeek(parsed.currentWeek || 1);
+        setViewWeek(currentWeek);
         setLoadError(false);
       } catch (e) {
         setLoadRetryTick(n => n + 1);
@@ -295,8 +299,8 @@ export default function SurvivorPool() {
   // A week counts as "over" once its own 1pm-Sunday-style deadline has actually passed —
   // checked against real, live kickoff data for that specific week (eagerly loaded above for
   // every week up to the one being viewed). Deliberately NOT based on relative position to
-  // data.currentWeek or viewWeek: position-based comparisons break in two different ways —
-  // comparing to data.currentWeek wrongly treats every preseason week as "over" the moment the
+  // currentWeek or viewWeek: position-based comparisons break in two different ways —
+  // comparing to currentWeek wrongly treats every preseason week as "over" the moment the
   // pool is created (since that defaults to plain "1" until manually advanced), and comparing
   // to viewWeek wrongly treats earlier not-yet-played weeks as "over" whenever someone browses
   // ahead to plan a future week's pick. Checking each week's actual deadline avoids both.
@@ -438,7 +442,8 @@ export default function SurvivorPool() {
     // already locked, regardless of which UI path got us here. The button-level disabled state
     // should already prevent this, but this makes it impossible to slip through either way.
     if (!isAdmin && isPickLocked(week, team)) return;
-    setPickConfirm({ week, pid, team, participantName, prevTeam });
+    // Picks for any week other than the current one need an extra "I understand" first.
+    weekGuard(week, () => setPickConfirm({ week, pid, team, participantName, prevTeam }));
   };
   const confirmPickNow = () => {
     if (!pickConfirm) return;
@@ -908,10 +913,10 @@ export default function SurvivorPool() {
           <div className="text-right shrink-0">
             <div className="font-mono text-xs uppercase tracking-widest" style={{ color: '#8A9A90' }}>Current Week</div>
             <div className="font-display text-3xl leading-none" style={{ color: '#E8A23D', letterSpacing: '1px', textShadow: '0 0 24px #3D9B5C55' }}>
-              {isPreseasonWeek(data.currentWeek) ? (
-                <>PRE {data.currentWeek - 100}<span style={{ color: '#5C6862', fontSize: '0.5em' }}> / 3</span></>
+              {isPreseasonWeek(currentWeek) ? (
+                <>PRE {currentWeek - 100}<span style={{ color: '#5C6862', fontSize: '0.5em' }}> / 3</span></>
               ) : (
-                <>{String(data.currentWeek).padStart(2, '0')}<span style={{ color: '#5C6862', fontSize: '0.5em' }}> / 18</span></>
+                <>{String(currentWeek).padStart(2, '0')}<span style={{ color: '#5C6862', fontSize: '0.5em' }}> / 18</span></>
               )}
             </div>
           </div>
@@ -947,7 +952,7 @@ export default function SurvivorPool() {
           myId={myIdValid ? myId : null}
           isAdmin={isAdmin}
           poolTotal={SURVIVOR_PAYOUT}
-          canAct={viewWeek === data.currentWeek}
+          canAct={viewWeek === currentWeek}
           poolKey={POOL_KEY}
         />
 
@@ -1297,7 +1302,7 @@ export default function SurvivorPool() {
                       style={{
                         background: w === viewWeek ? '#E8A23D' : '#1F2B25',
                         color: w === viewWeek ? '#0F1614' : '#8A9A90',
-                        border: w === data.currentWeek ? '1px solid #E8A23D' : '1px solid #2A3830',
+                        border: w === currentWeek ? '1px solid #E8A23D' : '1px solid #2A3830',
                         fontWeight: w === viewWeek ? 700 : 400,
                       }}
                     >
@@ -1318,9 +1323,9 @@ export default function SurvivorPool() {
                   <ChevronRight size={18} />
                 </button>
               </div>
-              {viewWeek !== data.currentWeek && (
-                <button onClick={() => setCurrentWeek(viewWeek)} className="font-mono text-xs underline" style={{ color: '#E8A23D' }}>
-                  Set week {viewWeek} as current week
+              {viewWeek !== currentWeek && (
+                <button onClick={() => setViewWeek(currentWeek)} className="font-mono text-xs underline" style={{ color: '#E8A23D' }}>
+                  Viewing a different week — back to this week (Week {weekLabel(currentWeek)})
                 </button>
               )}
             </div>
@@ -1953,6 +1958,8 @@ export default function SurvivorPool() {
           </div>
         </div>
       )}
+
+      {weekGuardModal}
 
       <PoolChat
         messages={data.chatMessages || []}

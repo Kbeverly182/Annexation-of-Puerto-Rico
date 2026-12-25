@@ -477,8 +477,23 @@ export default async function handler(req, res) {
     }
 
     if (updated > 0) {
-      await kv.set('lineup-pool-v1', next);
-      await kv.set('lineup-pool-v1:rev', Date.now().toString(36)); // lets open pages notice the change
+      // Fetching box scores takes a while, and people keep making picks meanwhile — so re-read the pool right
+      // before saving and change ONLY the scores, under the same lock the pool page saves use. (Saving the copy
+      // read at the start used to wipe out any pick made during the sync.)
+      const lockKey = 'lineup-pool-v1:lock';
+      let got = null;
+      for (let i = 0; i < 40 && !got; i++) {
+        got = await kv.set(lockKey, '1', { nx: true, ex: 10 });
+        if (!got) await new Promise(r => setTimeout(r, 100));
+      }
+      if (!got) return res.status(200).json({ ok: true, updated: 0, note: 'pool busy, will retry next run' });
+      try {
+        const latest = (await kv.get('lineup-pool-v1')) || data;
+        const scores = { ...(latest.playerScores || {}) };
+        for (const w of Object.keys(next.playerScores || {})) scores[w] = { ...(scores[w] || {}), ...next.playerScores[w] };
+        await kv.set('lineup-pool-v1', { ...latest, playerScores: scores });
+        await kv.set('lineup-pool-v1:rev', Date.now().toString(36)); // lets open pages notice the change
+      } finally { await kv.del(lockKey); }
     }
     return res.status(200).json({ ok: true, syncedAt: new Date().toISOString(), updated });
   } catch (e) {

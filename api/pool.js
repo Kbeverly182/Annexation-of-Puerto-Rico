@@ -36,6 +36,57 @@ function protectPicks(incoming, stored) {
   return out;
 }
 
+// ---- Lineup, Survivor and Icebox pools: per-field "newest change wins" merge ----
+// Every browser saves the WHOLE pool, so a phone or tab holding an older copy used to overwrite other people's
+// newer picks the moment it saved anything (even just its own pick). The page now stamps every slot it changes
+// (entry._t[slot] = time) and this merge keeps, slot by slot, whichever side changed last. A save can also never
+// drop a stored entry just because the sender hadn't seen it yet. Deliberate wipes arrive as __clears.
+function sameVal(x, y) { return JSON.stringify(x === undefined ? null : x) === JSON.stringify(y === undefined ? null : y); }
+function mergeStampedPicks(incoming, stored, clears, survivorMode) {
+  const ip = (incoming && incoming.picks) || {};
+  let sp = (stored && stored.picks) || {};
+  clears = clears || {};
+  if (clears.all) sp = {};
+  else if (Array.isArray(clears.weeks) && clears.weeks.length) { sp = { ...sp }; for (const w of clears.weeks) delete sp[w]; }
+  const removed = new Set(clears.removeIds || []);
+  const out = {};
+  for (const week of new Set([...Object.keys(sp), ...Object.keys(ip)])) {
+    const inW = ip[week] || {}, stW = sp[week] || {};
+    const outW = {};
+    for (const pid of new Set([...Object.keys(inW), ...Object.keys(stW)])) {
+      if (removed.has(pid)) continue;
+      const a = inW[pid], b = stW[pid];
+      if (!a) { outW[pid] = b; continue; }   // sender hadn't seen this entry yet — keep what is stored
+      if (!b) { outW[pid] = a; continue; }
+      const ta = a._t || {}, tb = b._t || {};
+      const e = {}, t = {};
+      // Survivor pools: a result (win/loss) belongs to the team it was recorded for. If the two sides disagree about
+      // WHICH TEAM was picked, the side whose team changed last also supplies the result; if they agree, the newest result wins.
+      const teamUseB = survivorMode && 'team' in a && 'team' in b && !sameVal(a.team, b.team) && (tb.team || 0) > (ta.team || 0);
+      const teamsDiffer = survivorMode && 'team' in a && 'team' in b && !sameVal(a.team, b.team);
+      for (const k of new Set([...Object.keys(a), ...Object.keys(b)])) {
+        if (k === '_t') continue;
+        const hasA = k in a, hasB = k in b;
+        let useB;
+        if (!hasA) useB = true;
+        else if (!hasB) useB = false;
+        else if (survivorMode && teamsDiffer && (k === 'team' || k === 'result')) useB = teamUseB;
+        else if (sameVal(a[k], b[k])) useB = false;
+        else useB = (tb[k] || 0) > (ta[k] || 0);
+        e[k] = useB ? b[k] : a[k];
+        const stamp = useB ? tb[k] : ta[k];
+        if (stamp) t[k] = stamp;
+      }
+      if (Object.keys(t).length) e._t = t;
+      outW[pid] = e;
+    }
+    if (Object.keys(outW).length) out[week] = outW;
+  }
+  return out;
+}
+
+const STAMPED_KEYS = new Set(['lineup-pool-v1', 'survivor-pool-v1', 'revival-survivor-pool-v1']);
+
 function resolveKey(req) {
   const key = req.query?.key;
   if (typeof key === 'string' && ALLOWED_KEYS.has(key)) return key;
@@ -72,12 +123,13 @@ export default async function handler(req, res) {
         return res.status(400).json({ error: 'Invalid pool data' });
       }
       const rev = Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
-      if (key === 'confidence-pool-v1') {
+      if (STAMPED_KEYS.has(key) || key === 'confidence-pool-v1') {
         // Every page saves the WHOLE pool, so two people saving at nearly the same moment (or a phone
         // holding an older copy) used to wipe out whatever the other one had just picked. Now the
         // read-merge-write happens here, one save at a time, and a save can never erase a pick that is
         // already stored.
         const lockKey = key + ':lock';
+        let mergedPicks = null;
         let got = null;
         for (let i = 0; i < 40 && !got; i++) {
           got = await kv.set(lockKey, '1', { nx: true, ex: 10 });
@@ -86,11 +138,17 @@ export default async function handler(req, res) {
         if (!got) return res.status(503).json({ error: 'Busy — try again' });
         try {
           const stored = await kv.get(key);
-          const merged = protectPicks(body, stored);
+          let merged;
+          if (STAMPED_KEYS.has(key)) {
+            const { __clears, ...doc } = body;
+            merged = { ...doc, picks: mergeStampedPicks(doc, stored, __clears, key !== 'lineup-pool-v1') };
+          } else merged = protectPicks(body, stored);
           await kv.set(key, merged);
           await kv.set(key + ':rev', rev);
+          if (STAMPED_KEYS.has(key)) mergedPicks = merged.picks;
         } finally { await kv.del(lockKey); }
-        return res.status(200).json({ ok: true, rev });
+        // (stamped pools) hand back the merged picks so the page shows what is really stored, not its own older copy
+        return res.status(200).json(mergedPicks ? { ok: true, rev, picks: mergedPicks } : { ok: true, rev });
       }
       await kv.set(key, body);
       await kv.set(key + ':rev', rev);

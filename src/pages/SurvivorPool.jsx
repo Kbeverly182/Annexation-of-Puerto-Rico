@@ -217,17 +217,23 @@ export default function SurvivorPool() {
 
   // Poll for changes other people make, so the shared leaderboard stays live
   useEffect(() => {
-    const t = setInterval(async () => {
-      if (typeof document !== 'undefined' && document.hidden) return; // don't poll from background tabs
-      if (skipNextPoll.current) { skipNextPoll.current = false; return; }
+    const check = async () => {
       try {
         const remote = await apiGetPoolIfChanged(POOL_KEY);
         if (remote) setData(remote);
       } catch (e) {
         // silent — keep showing last known state
       }
+    };
+    const t = setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return; // don't poll from background tabs
+      if (skipNextPoll.current) { skipNextPoll.current = false; return; }
+      check();
     }, POLL_MS);
-    return () => clearInterval(t);
+    // A tab that sat in the background has an out-of-date copy — refresh it the moment it comes back, before anyone picks.
+    const onVisible = () => { if (!document.hidden) check(); };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => { clearInterval(t); document.removeEventListener('visibilitychange', onVisible); };
   }, []);
 
   // Auto-stamp win/loss results. The server only syncs once a day (5 AM ET), so without this a
@@ -362,7 +368,7 @@ export default function SurvivorPool() {
     return { abbr, full, availableCount, pct };
   }).sort((a, b) => b.pct - a.pct || a.abbr.localeCompare(b.abbr));
 
-  const persist = (next, removedIds = [], removedMessageIds = []) => {
+  const persist = (next, removedIds = [], removedMessageIds = [], clears = null) => {
     setData(next);
     skipNextPoll.current = true;
     if (saveTimer.current) clearTimeout(saveTimer.current);
@@ -380,7 +386,10 @@ export default function SurvivorPool() {
         if (removedMessageIds.length) {
           merged = { ...merged, chatMessages: (merged.chatMessages || []).filter(m => !removedMessageIds.includes(m.id)) };
         }
-        await apiSavePool(POOL_KEY, merged);
+        // __clears tells the server about deliberate wipes (remove an entrant, new season); otherwise the server keeps
+        // whichever version of each pick changed last, so an out-of-date page can't undo someone's pick.
+        const out = await apiSavePool(POOL_KEY, clears ? { ...merged, __clears: clears } : merged);
+        if (out && out.picks) merged = { ...merged, picks: out.picks }; // show what is really stored
         setData(merged);
         setSaveError(false);
         setJustSaved(true);
@@ -423,7 +432,7 @@ export default function SurvivorPool() {
     if (!isAdmin) return; // only the admin can remove an entrant
     const next = { ...data, participants: data.participants.filter(p => p.id !== id) };
     for (const w of ALL_WEEKS) { if (next.picks[w]) delete next.picks[w][id]; }
-    persist(next, [id]);
+    persist(next, [id], [], { removeIds: [id] });
   };
   const setPick = (week, pid, team) => {
     const next = { ...data, picks: { ...data.picks } };
@@ -433,7 +442,8 @@ export default function SurvivorPool() {
     // carry over the previous team's result. Keeping it (as this used to) meant changing a pick
     // away from a team that had already lost left the stale "loss" attached to the new team too,
     // so someone correctly moved off a loser would still show as eliminated until the next sync.
-    next.picks[week][pid] = { team, result: 'pending' };
+    const stamp = Date.now(); // _t = when each field last changed, so the server can tell which copy is newer
+    next.picks[week][pid] = { team, result: 'pending', _t: { team: stamp, result: stamp } };
     persist(next);
   };
   const requestPick = (week, pid, team, participantName, prevTeam) => {
@@ -473,7 +483,7 @@ export default function SurvivorPool() {
     const next = { ...data, picks: { ...data.picks } };
     next.picks[week] = { ...(next.picks[week] || {}) };
     const prev = next.picks[week][pid] || { team: '' };
-    next.picks[week][pid] = { ...prev, result };
+    next.picks[week][pid] = { ...prev, result, _t: { ...(prev._t || {}), result: Date.now() } };
     persist(next);
   };
   const setCurrentWeek = (w) => persist({ ...data, currentWeek: w });
@@ -609,7 +619,7 @@ export default function SurvivorPool() {
       chatMessages: [],
       tickerMessage: '',
       currentWeek: 1,
-    });
+    }, [], [], { all: true });
     setNewSeasonConfirm(false);
   };
 
@@ -776,7 +786,7 @@ export default function SurvivorPool() {
       data.participants.forEach(p => {
         const pk = next.picks[week][p.id];
         if (isPending(pk) && resultMap[pk.team]) {
-          next.picks[week][p.id] = { ...pk, result: resultMap[pk.team] };
+          next.picks[week][p.id] = { ...pk, result: resultMap[pk.team], _t: { ...(pk._t || {}), result: Date.now() } };
           updated++;
         }
       });
@@ -805,7 +815,7 @@ export default function SurvivorPool() {
       data.participants.forEach(p => {
         const pick = next.picks[week][p.id];
         if (pick?.team && resultMap[pick.team]) {
-          next.picks[week][p.id] = { ...pick, result: resultMap[pick.team] };
+          next.picks[week][p.id] = { ...pick, result: resultMap[pick.team], _t: { ...(pick._t || {}), result: Date.now() } };
           updated++;
         }
       });

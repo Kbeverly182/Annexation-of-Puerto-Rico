@@ -254,15 +254,21 @@ export default function LineupPool() {
   }, [statsModalPlayer]);
 
   useEffect(() => {
-    const t = setInterval(async () => {
-      if (typeof document !== 'undefined' && document.hidden) return; // don't poll from background tabs
-      if (skipNextPoll.current) { skipNextPoll.current = false; return; }
+    const check = async () => {
       try {
         const remote = await apiGetPoolIfChanged(POOL_KEY);
         if (remote) setData(remote);
       } catch (e) { /* silent */ }
+    };
+    const t = setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return; // don't poll from background tabs
+      if (skipNextPoll.current) { skipNextPoll.current = false; return; }
+      check();
     }, POLL_MS);
-    return () => clearInterval(t);
+    // A tab that was in the background has an out-of-date copy — refresh it the moment it comes back, before anyone picks.
+    const onVisible = () => { if (!document.hidden) check(); };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => { clearInterval(t); document.removeEventListener('visibilitychange', onVisible); };
   }, []);
 
   if (loading || !data) {
@@ -281,7 +287,7 @@ export default function LineupPool() {
     );
   }
 
-  const persist = (next, removedIds = [], removedMessageIds = []) => {
+  const persist = (next, removedIds = [], removedMessageIds = [], clears = null) => {
     setData(next);
     skipNextPoll.current = true;
     if (saveTimer.current) clearTimeout(saveTimer.current);
@@ -299,7 +305,10 @@ export default function LineupPool() {
         if (removedMessageIds.length) {
           merged = { ...merged, chatMessages: (merged.chatMessages || []).filter(m => !removedMessageIds.includes(m.id)) };
         }
-        await apiSavePool(POOL_KEY, merged);
+        // __clears tells the server about deliberate wipes (clear a week, remove an entrant); otherwise it keeps any
+        // stored pick that is newer than this copy's, so an out-of-date page can't undo someone's change.
+        const out = await apiSavePool(POOL_KEY, clears ? { ...merged, __clears: clears } : merged);
+        if (out && out.picks) merged = { ...merged, picks: out.picks }; // show what is really stored
         setData(merged);
         setSaveError(false);
         setJustSaved(true);
@@ -342,7 +351,7 @@ export default function LineupPool() {
     if (!isAdmin) return; // only the admin can remove an entrant
     const next = { ...data, participants: data.participants.filter(p => p.id !== id) };
     for (const w of ALL_WEEKS) { if (next.picks[w]) delete next.picks[w][id]; }
-    persist(next, [id]);
+    persist(next, [id], [], { removeIds: [id] });
   };
   const setCurrentWeek = (w) => persist({ ...data, currentWeek: w });
   const saveTitle = () => {
@@ -476,7 +485,7 @@ export default function LineupPool() {
       chatMessages: [],
       tickerMessage: '',
       currentWeek: 1,
-    });
+    }, [], [], { all: true });
     setNewSeasonConfirm(false);
   };
 
@@ -531,7 +540,7 @@ export default function LineupPool() {
     const next = { ...data, picks: { ...data.picks }, playerScores: { ...data.playerScores } };
     delete next.picks[week];
     delete next.playerScores[week];
-    persist(next);
+    persist(next, [], [], { weeks: [String(week)] });
     setClearWeekConfirm(false);
   };
 
@@ -539,7 +548,7 @@ export default function LineupPool() {
   // predates the current week system entirely, when it's unclear which exact key it landed under.
   const clearAllWeeks = () => {
     if (!clearAllWeeksConfirmState) { setClearAllWeeksConfirmState(true); return; }
-    persist({ ...data, picks: {}, playerScores: {} });
+    persist({ ...data, picks: {}, playerScores: {} }, [], [], { all: true });
     setClearAllWeeksConfirmState(false);
   };
 
@@ -589,7 +598,7 @@ export default function LineupPool() {
     const next = { ...data, picks: { ...data.picks } };
     next.picks[week] = { ...(next.picks[week] || {}) };
     const prev = next.picks[week][pid] || {};
-    next.picks[week][pid] = { ...prev, confirmedSignature: signature };
+    next.picks[week][pid] = { ...prev, confirmedSignature: signature, _t: { ...(prev._t || {}), confirmedSignature: Date.now() } };
     persist(next);
   };
 
@@ -758,7 +767,7 @@ export default function LineupPool() {
     const next = { ...data, picks: { ...data.picks } };
     next.picks[week] = { ...(next.picks[week] || {}) };
     const prev = next.picks[week][pid] || {};
-    next.picks[week][pid] = { ...prev, [slotKey]: value };
+    next.picks[week][pid] = { ...prev, [slotKey]: value, _t: { ...(prev._t || {}), [slotKey]: Date.now() } }; // _t = when each slot last changed
     persist(next);
   };
 

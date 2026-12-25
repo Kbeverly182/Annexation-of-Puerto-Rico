@@ -61,30 +61,48 @@ export default async function handler(req, res) {
     if (!data) return res.status(200).json({ ok: true, updated: 0, note: 'no pool data yet' });
 
     const seasonYear = defaultSeasonYear();
-    const next = { ...data, picks: { ...data.picks } };
-    let updated = 0;
-
-    for (const week of Object.keys(next.picks)) {
+    // Fetching results takes a while and people keep picking meanwhile, so: fetch first, then re-read the pool under
+    // the same lock the pool page saves use and apply results to THAT copy (saving the copy read at the start used to
+    // wipe out any pick made during the sync).
+    const resultsByWeek = {};
+    for (const week of Object.keys(data.picks || {})) {
       const results = await fetchWeekResults(week, seasonYear);
-      if (Object.keys(results).length === 0) continue;
-      const weekPicks = { ...next.picks[week] };
-      let weekChanged = false;
-      Object.keys(weekPicks).forEach(pid => {
-        const pick = weekPicks[pid];
-        if (!pick?.team) return;
-        const newResult = results[pick.team];
-        if (newResult && pick.result !== newResult) {
-          weekPicks[pid] = { ...pick, result: newResult };
-          weekChanged = true;
-          updated++;
-        }
-      });
-      if (weekChanged) next.picks[week] = weekPicks;
+      if (Object.keys(results).length > 0) resultsByWeek[week] = results;
     }
-
-    if (updated > 0) {
-      await kv.set('revival-survivor-pool-v1', next);
-      await kv.set('revival-survivor-pool-v1:rev', Date.now().toString(36)); // lets open pages notice the change
+    let updated = 0;
+    if (Object.keys(resultsByWeek).length > 0) {
+      const lockKey = 'revival-survivor-pool-v1:lock';
+      let got = null;
+      for (let i = 0; i < 40 && !got; i++) {
+        got = await kv.set(lockKey, '1', { nx: true, ex: 10 });
+        if (!got) await new Promise(r => setTimeout(r, 100));
+      }
+      if (!got) return res.status(200).json({ ok: true, updated: 0, note: 'pool busy, will retry next run' });
+      try {
+        const latest = (await kv.get('revival-survivor-pool-v1')) || data;
+        const next = { ...latest, picks: { ...(latest.picks || {}) } };
+        const stamp = Date.now();
+        for (const week of Object.keys(resultsByWeek)) {
+          if (!next.picks[week]) continue;
+          const weekPicks = { ...next.picks[week] };
+          let weekChanged = false;
+          Object.keys(weekPicks).forEach(pid => {
+            const pick = weekPicks[pid];
+            if (!pick?.team) return;
+            const newResult = resultsByWeek[week][pick.team];
+            if (newResult && pick.result !== newResult) {
+              weekPicks[pid] = { ...pick, result: newResult, _t: { ...(pick._t || {}), result: stamp } };
+              weekChanged = true;
+              updated++;
+            }
+          });
+          if (weekChanged) next.picks[week] = weekPicks;
+        }
+        if (updated > 0) {
+          await kv.set('revival-survivor-pool-v1', next);
+          await kv.set('revival-survivor-pool-v1:rev', Date.now().toString(36)); // lets open pages notice the change
+        }
+      } finally { await kv.del(lockKey); }
     }
     return res.status(200).json({ ok: true, syncedAt: new Date().toISOString(), updated });
   } catch (e) {

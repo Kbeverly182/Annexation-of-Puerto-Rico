@@ -10,6 +10,7 @@ import PoultryBowl from './pages/PoultryBowl';
 import JonesLanding from './pages/JonesLanding';
 import JonesLeague from './pages/JonesLeague';
 import Boxes from './pages/Boxes';
+import ChampBoxes from './pages/ChampBoxes';
 import SiteLink from './components/SiteLink';
 
 export default function App() {
@@ -29,6 +30,9 @@ export default function App() {
         <Route path="/jones/beta" element={<JonesLeague beta />} />
         <Route path="/christmas" element={<Boxes />} />
         <Route path="/christmas/beta" element={<Boxes beta />} />
+        {/* Boxes of Beef — Championship Week (hidden: not linked from the landing page) */}
+        <Route path="/boxes-of-beef" element={<ChampBoxes />} />
+        <Route path="/boxes-of-beef/beta" element={<ChampBoxes beta />} />
       </Routes>
     </HashRouter>
   );

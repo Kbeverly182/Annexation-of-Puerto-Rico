@@ -1,0 +1,640 @@
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import * as B from '../lib/champCore';
+import { useAdminMode } from '../lib/admin';
+
+// Boxes of Beef — Championship Week: its own page + the pools themselves, at /#/boxes-of-beef (real) and /#/boxes-of-beef/beta (practice).
+// Not linked from anywhere else on the site (share the link directly). Admin uses the site's shared admin PIN.
+const T = { bg: '#0B1510', panel: '#12221A', panel2: '#183024', line: '#25432F', red: '#D23B34', gold: '#EBC25A', cream: '#F7F1E3', muted: '#8FAA9A', green: '#43C46F', blue: '#6AA7FF' };
+const inputStyle = { background: '#07100B', border: `1px solid ${T.line}`, color: T.cream, borderRadius: 8, padding: '8px 10px', fontSize: 14, width: '100%' };
+
+async function api(body, pool) {
+  const res = await fetch('/api/champ', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...body, pool }) });
+  let json = {};
+  try { json = await res.json(); } catch (e) { /* not JSON */ }
+  if (!res.ok || json.ok === false) throw new Error(json.error || `Something went wrong (${res.status}).`);
+  return json;
+}
+
+function useBoxes(pool) {
+  const q = pool === 'beta' ? '?pool=beta' : '';
+  const [data, setData] = useState(null);
+  const [error, setError] = useState(null);
+  const rev = useRef(null);
+  const load = useCallback(async () => {
+    try {
+      const r = await fetch('/api/champ' + q);
+      if (!r.ok) throw new Error(`Could not load the pools (${r.status}).`);
+      const j = await r.json(); rev.current = j.rev; setData(j); setError(null);
+    } catch (e) { setError(String(e.message || e)); }
+  }, [q]);
+  useEffect(() => {
+    load();
+    const t = setInterval(async () => {
+      try {
+        if (typeof document !== 'undefined' && document.hidden) return;
+        const r = await fetch('/api/champ?rev=1' + (pool === 'beta' ? '&pool=beta' : '')); if (!r.ok) return;
+        const j = await r.json(); if (j.rev !== rev.current) load();
+      } catch (e) { /* next tick */ }
+    }, 20000);
+    return () => clearInterval(t);
+  }, [load, pool]);
+  return { data, error, reload: load };
+}
+
+function useIdentity(pool) {
+  const IDK = pool === 'beta' ? 'champ27beta-id' : 'champ27-id';
+  const [id, setId] = useState(() => { try { return JSON.parse(localStorage.getItem(IDK)) || null; } catch (e) { return null; } });
+  const save = (v) => { setId(v); try { if (v) localStorage.setItem(IDK, JSON.stringify(v)); else localStorage.removeItem(IDK); } catch (e) { /* private mode */ } };
+  return [id, save];
+}
+
+const initials = (name) => String(name || '?').split(/\s+/).filter(Boolean).map(w => w[0].toUpperCase()).join('').slice(0, 3);
+const fmtStatus = (g, gs) => {
+  if (!gs || gs.state === 'pre') return g.when;
+  if (gs.state === 'post') return 'Final';
+  if (gs.status === 'STATUS_HALFTIME') return 'Halftime';
+  return `Q${gs.period || 1}${gs.clock ? ' · ' + gs.clock : ''} · LIVE`;
+};
+
+function Panel({ title, sub, children, right, tone }) {
+  return (
+    <section style={{ background: T.panel, border: `1px solid ${tone || T.line}`, borderRadius: 12, padding: '14px 16px' }}>
+      {(title || right) && (
+        <div className="flex items-start justify-between gap-2" style={{ marginBottom: 8 }}>
+          <div>
+            {title && <h3 style={{ color: T.gold, fontWeight: 800, fontSize: 16, textTransform: 'uppercase', letterSpacing: 0.5 }}>{title}</h3>}
+            {sub && <div style={{ color: T.muted, fontSize: 12, marginTop: 2 }}>{sub}</div>}
+          </div>
+          {right}
+        </div>
+      )}
+      {children}
+    </section>
+  );
+}
+function Btn({ children, onClick, kind = 'gold', disabled, small }) {
+  const bg = kind === 'gold' ? T.gold : kind === 'green' ? T.green : kind === 'red' ? T.red : 'transparent';
+  return (
+    <button type="button" disabled={disabled} onClick={onClick}
+      style={{ background: bg, color: kind === 'ghost' ? T.cream : kind === 'red' ? '#fff' : '#10190F', border: kind === 'ghost' ? `1px solid ${T.line}` : 'none', borderRadius: 8, padding: small ? '4px 10px' : '8px 16px', fontWeight: 800, fontSize: small ? 12 : 14, opacity: disabled ? 0.45 : 1, cursor: disabled ? 'not-allowed' : 'pointer' }}>
+      {children}
+    </button>
+  );
+}
+
+
+const TABS = [['grids', '🥩 The Boxes'], ['money', '💰 Money'], ['entries', '👥 Entries'], ['rules', '📖 Rules']];
+
+export default function Boxes({ beta = false }) {
+  const pool = beta ? 'beta' : 'live';
+  const { data, error, reload } = useBoxes(pool);
+  const [tab, setTab] = useState('grids');
+  const [gameId, setGameId] = useState(null);
+  const [me, setMe] = useIdentity(pool);
+  useEffect(() => { const old = document.title; document.title = beta ? 'Boxes of Beef (Beta Test)' : 'Boxes of Beef · Championship Week · Grade A Beef Pools'; return () => { document.title = old; }; }, [beta]);
+  const [toast, setToast] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [assignTo, setAssignTo] = useState(''); // admin: click a square to give it to this entry
+  const { isAdmin, adminHash, prompt: adminPrompt, setPrompt: setAdminPrompt, openPrompt, submitPrompt, exitAdmin } = useAdminMode();
+
+  const flash = useCallback((msg, ok = true) => { setToast({ msg, ok }); setTimeout(() => setToast(null), 4500); }, []);
+  const run = useCallback(async (body, okMsg) => {
+    setBusy(true);
+    try { const r = await api(body, pool); await reload(); if (okMsg) flash(okMsg); return r; }
+    catch (e) { flash(String(e.message || e), false); return null; }
+    finally { setBusy(false); }
+  }, [reload, flash]);
+
+  const state = data?.state;
+  const games = data?.games || {};
+  if (error && !data) return <Shell><Panel title="Could not load"><div style={{ color: T.red }}>{error}</div><div className="mt-2"><Btn onClick={reload}>Try again</Btn></div></Panel></Shell>;
+  if (!state) return <Shell><div style={{ color: T.muted, padding: 40, textAlign: 'center' }}>Loading the boxes…</div></Shell>;
+
+  const c = state.config;
+  const gl = c.games;
+  const gid = gameId || gl[0]?.id;
+  const entry = state.entries.find(e => e.id === me?.entryId) || null;
+  const mine = entry ? B.squaresOf(state, entry.id) : [];
+  const open = B.picksOpen(state, data.serverNow || Date.now());
+  const tabs = isAdmin ? [...TABS, ['admin', '⚙️ Admin']] : TABS;
+  const pot = B.pots(state);
+
+  const onCell = async (i) => {
+    if (isAdmin && tab === 'admin') {
+      const who = (id) => state.entries.find(e => e.id === id)?.name || 'someone';
+      const cur = state.squares[i];
+      if (assignTo) {
+        if (cur === assignTo) { if (!window.confirm(`Take this square back from ${who(cur)}?`)) return; await run({ action: 'adminAssign', adminHash, square: i, entryId: null }, 'Square cleared.'); }
+        else if (cur) { if (!window.confirm(`This square belongs to ${who(cur)}. Give it to ${who(assignTo)} instead?`)) return; await run({ action: 'adminAssign', adminHash, square: i, entryId: assignTo }); }
+        else await run({ action: 'adminAssign', adminHash, square: i, entryId: assignTo });
+      } else if (cur) {
+        if (!window.confirm(`This square belongs to ${who(cur)}. Clear it?\n\n(To give it back later, press "Give squares" next to their name below, then tap the square.)`)) return;
+        await run({ action: 'adminAssign', adminHash, square: i, entryId: null }, 'Square cleared.');
+      } else flash('Pick a person below (Give squares), then tap squares to give them to that person.', false);
+      return;
+    }
+    const owner = state.squares[i];
+    if (!entry) { flash(owner ? `Taken by ${state.entries.find(e => e.id === owner)?.name || 'someone'}.` : 'Join or log in first (below), then tap a square.', !!owner); return; }
+    if (!open) { flash('Squares are locked.', false); return; }
+    const mineCount = B.squaresOf(state, entry.id).length; const price = c.entryFee;
+    if (owner === entry.id) {
+      if (!window.confirm(`Remove this box from your picks?\n\nYou'll go from ${mineCount} box${mineCount === 1 ? '' : 'es'} (${B.money(mineCount * price)}) to ${mineCount - 1} (${B.money((mineCount - 1) * price)}).`)) return;
+      await run({ action: 'releaseSquare', entryId: entry.id, pin: me.pin, square: i }, 'Box removed.');
+    }
+    else if (owner) flash(`Taken by ${state.entries.find(e => e.id === owner)?.name || 'someone'}.`, false);
+    else {
+      if (mineCount >= 1 && !window.confirm(`Add another box?\n\nThis would be box #${mineCount + 1}. Each box costs ${B.money(price)}, so you'd owe ${B.money((mineCount + 1) * price)} in total (${B.money(price)} more than now).`)) return;
+      await run({ action: 'claimSquare', entryId: entry.id, pin: me.pin, square: i });
+    }
+  };
+
+  return (
+    <Shell beta={beta} kicker={beta ? '🧪 Practice run · two random games · one entry' : undefined} subtitle={gl.length ? gl.map(g => g.label).join(' · ') : 'Games get picked by the admin'} right={isAdmin ? <button onClick={exitAdmin} style={{ color: T.gold, fontSize: 12 }}>Exit admin</button> : <button onClick={openPrompt} style={{ color: T.muted, fontSize: 12 }}>Admin</button>}>
+      {adminPrompt && (
+        <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,.7)', zIndex: 60 }} className="flex items-center justify-center px-4">
+          <div style={{ background: T.panel, border: `2px solid ${T.gold}`, borderRadius: 12, padding: 18, width: 300 }}>
+            <div style={{ fontWeight: 800, marginBottom: 8 }}>{adminPrompt.mode === 'set' ? 'Set the admin PIN' : 'Enter the admin PIN'}</div>
+            <input autoFocus type="password" inputMode="numeric" placeholder="••••" value={adminPrompt.input} onChange={e => setAdminPrompt(p => ({ ...p, input: e.target.value }))} onKeyDown={e => e.key === 'Enter' && submitPrompt()} style={inputStyle} />
+            {adminPrompt.error && <div style={{ color: T.red, fontSize: 12, marginTop: 4 }}>{adminPrompt.error}</div>}
+            <div className="flex gap-2 mt-3"><Btn onClick={submitPrompt}>OK</Btn><Btn kind="ghost" onClick={() => setAdminPrompt(null)}>Cancel</Btn></div>
+          </div>
+        </div>
+      )}
+      {toast && <div style={{ position: 'fixed', left: 12, right: 12, bottom: 16, zIndex: 70, background: toast.ok ? '#14331F' : '#4A1712', border: `1px solid ${toast.ok ? T.green : T.red}`, color: T.cream, borderRadius: 10, padding: '10px 14px', fontSize: 14 }}>{toast.msg}</div>}
+
+      <div className="grid grid-cols-3 gap-3 text-center" style={{ marginBottom: 12 }}>
+        {[['Per box (both games)', B.money(c.entryFee)], ['Per game pot', `${B.money(c.perGamePerEntry)} × boxes`], ['Boxes taken', `${pot.boxes} of 100`]].map(([k, v]) => (
+          <div key={k} style={{ background: T.panel, border: `1px solid ${T.line}`, borderRadius: 10, padding: '10px 6px' }}>
+            <div style={{ color: T.muted, fontSize: 11, letterSpacing: 1, textTransform: 'uppercase' }}>{k}</div>
+            <div style={{ color: T.gold, fontWeight: 800, fontSize: 18 }}>{v}</div>
+          </div>
+        ))}
+      </div>
+
+      <div className="flex gap-1 overflow-x-auto" style={{ borderBottom: `1px solid ${T.line}`, paddingBottom: 6, marginBottom: 12 }}>
+        {tabs.map(([k, label]) => (
+          <button key={k} onClick={() => setTab(k)} style={{ whiteSpace: 'nowrap', padding: '8px 12px', borderRadius: 8, fontWeight: 800, fontSize: 13, background: tab === k ? T.gold : 'transparent', color: tab === k ? '#10190F' : T.cream, border: tab === k ? 'none' : `1px solid ${T.line}` }}>{label}</button>
+        ))}
+      </div>
+
+      {(tab === 'grids' || (tab === 'admin' && isAdmin)) && (
+        <div className="space-y-3">
+          {gl.length === 0 && <Panel title="No games picked yet" sub="This practice pool needs its games. The admin picks them in the Admin tab (Practice games)." />}
+          {tab === 'grids' && !entry && <JoinPanel state={state} flash={flash} setMe={setMe} reload={reload} pool={pool} />}
+          {tab === 'grids' && entry && <MePanel state={state} entry={entry} mine={mine} open={open} onLogout={() => setMe(null)} />}
+          {gl.length > 0 && <GameTabs games={gl} states={games} gid={gid} setGid={setGameId} />}
+          {gl.length > 0 && <GamePanel state={state} games={games} game={gl.find(g => g.id === gid) || gl[0]} me={entry} onCell={onCell} adminAssign={tab === 'admin' && isAdmin ? assignTo : null} />}
+          {tab === 'admin' && isAdmin && <AdminPanel state={state} games={games} adminHash={adminHash} run={run} busy={busy} assignTo={assignTo} setAssignTo={setAssignTo} flash={flash} beta={beta} pool={pool} />}
+        </div>
+      )}
+      {tab === 'money' && <Money state={state} games={games} />}
+      {tab === 'entries' && <Entries state={state} games={games} me={entry} />}
+      {tab === 'rules' && <Rules state={state} />}
+    </Shell>
+  );
+}
+
+
+// ---- decoration (purely visual): football-field stripes + a bouncing football; the Lights/Snow pieces from the Christmas version are gone ----
+const THEME_CSS = `
+@keyframes xm-fall { 0% { transform: translateY(-5vh) translateX(0); opacity: 0; } 10% { opacity: .9; } 100% { transform: translateY(105vh) translateX(var(--dx)); opacity: .2; } }
+@keyframes xm-twinkle { 0%,100% { opacity: 1; filter: brightness(1.25); } 50% { opacity: .45; filter: brightness(.8); } }
+@keyframes xm-bounce { 0%,100% { transform: translateY(0) rotate(0deg); } 50% { transform: translateY(-9px) rotate(180deg); } }
+@keyframes xm-glow { 0%,100% { box-shadow: 0 0 6px 1px #43C46F; } 50% { box-shadow: 0 0 16px 4px #7CF5A4; } }
+@keyframes xm-mine { 0%,100% { text-shadow: 0 0 3px #B26BFF, 0 0 6px #B26BFF; } 50% { text-shadow: 0 0 6px #D3A8FF, 0 0 12px #B26BFF, 0 0 18px #B26BFF; } }
+@keyframes xm-pend { 0%,100% { box-shadow: 0 0 5px 1px #6AA7FF; } 50% { box-shadow: 0 0 11px 2px #6AA7FF; } }
+@keyframes xm-spark { 0%,100% { opacity: 0; transform: scale(.4) rotate(0deg); } 50% { opacity: 1; transform: scale(1.1) rotate(90deg); } }
+@media (prefers-reduced-motion: reduce) { .xm-snow, .xm-bulb, .xm-ball, .xm-win, .xm-pend, .xm-sp { animation: none !important; } }
+`;
+function Football({ size = 60, bounce }) {
+  return (
+    <svg className={bounce ? 'xm-ball' : undefined} width={size} height={size} viewBox="0 0 100 100" aria-hidden="true" style={bounce ? { animation: 'xm-bounce 2.4s ease-in-out infinite', flexShrink: 0 } : { flexShrink: 0 }}>
+      <g transform="rotate(-35 50 50)">
+        <ellipse cx="50" cy="50" rx="44" ry="26" fill="#8B4A22" stroke="#1a0f08" strokeWidth="3" />
+        <path d="M50 29 V71 M40 42 H60 M38 50 H62 M40 58 H60" stroke="#F7F1E3" strokeWidth="3" fill="none" strokeLinecap="round" />
+        <path d="M14 38 Q 20 50 14 62 M86 38 Q 80 50 86 62" stroke="#F7F1E3" strokeWidth="3" fill="none" />
+      </g>
+    </svg>
+  );
+}
+// faint football-field markings behind the header
+const COURT_BG = "url(\"data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='400' height='220' viewBox='0 0 400 220'><g fill='none' stroke='white' stroke-width='2'><line x1='0' y1='20' x2='400' y2='20'/><line x1='0' y1='200' x2='400' y2='200'/><line x1='100' y1='20' x2='100' y2='200'/><line x1='200' y1='20' x2='200' y2='200'/><line x1='300' y1='20' x2='300' y2='200'/><circle cx='200' cy='110' r='30'/></g></svg>\")";
+const CANDY = 'repeating-linear-gradient(135deg, #8B1E1A 0 12px, #EBC25A 12px 24px)';
+
+function Shell({ children, right, beta, kicker, subtitle }) {
+  return (
+    <div style={{ background: T.bg, color: T.cream, minHeight: '100vh' }}>
+      <style>{THEME_CSS}</style>
+      {beta && <div style={{ background: T.gold, color: '#10190F', textAlign: 'center', fontWeight: 800, letterSpacing: 1, fontSize: 13, padding: '6px 8px' }}>🧪 BETA TEST — practice pool with random real NFL games. Nothing here counts and no money changes hands.</div>}
+      <div style={{ background: 'linear-gradient(180deg,#1B3B2A 0%,#0B1510 100%)', position: 'relative', overflow: 'hidden' }}>
+        <div style={{ position: 'absolute', inset: 0, opacity: 0.07, backgroundImage: COURT_BG, backgroundSize: '400px 220px', backgroundPosition: 'center' }} />
+        <div style={{ position: 'absolute', inset: 0, opacity: 0.18, backgroundImage: 'radial-gradient(circle at 15% 30%, #fff 1.5px, transparent 2px), radial-gradient(circle at 70% 60%, #fff 1.2px, transparent 2px), radial-gradient(circle at 45% 15%, #fff 1px, transparent 2px)', backgroundSize: '90px 90px, 120px 120px, 70px 70px' }} />
+        <div className="max-w-3xl mx-auto px-4 py-6 flex items-start justify-between gap-3" style={{ position: 'relative' }}>
+          <div>
+            <div style={{ color: T.muted, fontSize: 12, letterSpacing: 2, textTransform: 'uppercase' }}>{kicker || '🏈 Sun Jan 31 · two championship games · one entry'}</div>
+            <h1 style={{ fontFamily: 'Impact, Haettenschweiler, "Arial Narrow Bold", sans-serif', fontSize: 'clamp(34px, 9vw, 56px)', letterSpacing: 2, color: T.gold, lineHeight: 1.05, textTransform: 'uppercase', marginTop: 4 }}>Boxes of Beef<br /><span style={{ color: T.red, textShadow: '0 0 1px #000' }}>Championship Week</span></h1>
+            <div style={{ color: T.cream, marginTop: 8, fontSize: 14, opacity: 0.9 }}>{subtitle || 'AFC Championship · NFC Championship'}</div>
+            <div style={{ color: T.gold, marginTop: 6, fontSize: 13, fontWeight: 800 }}>🥩 A Grade A Beef Pools special · $30 a box covers both games</div>
+          </div>
+          <div className="flex flex-col items-end gap-2">
+            {right}
+            <Football size={60} bounce />
+          </div>
+        </div>
+        <div style={{ height: 10, background: CANDY }} />
+      </div>
+      <div className="max-w-3xl mx-auto px-4 py-4" style={{ paddingBottom: 90 }}>{children}</div>
+    </div>
+  );
+}
+
+function JoinPanel({ state, flash, setMe, reload, pool }) {
+  const [mode, setMode] = useState('join');
+  const [f, setF] = useState({ name: '', email: '', pin: '' });
+  const [busy, setBusy] = useState(false);
+  const canJoin = state.config.joinOpen !== false && !state.config.locked;
+  // Name suggestions while logging in: entries whose name contains what's been typed (nothing shown once the name is complete).
+  const typed = f.name.trim().toLowerCase();
+  const suggestions = typed ? state.entries.map(e => e.name).filter(n => n.toLowerCase().includes(typed) && n.toLowerCase() !== typed).slice(0, 6) : [];
+  const submit = async () => {
+    setBusy(true);
+    try {
+      const r = await api({ action: mode === 'join' ? 'join' : 'login', name: f.name, email: f.email, pin: f.pin }, pool);
+      setMe({ entryId: r.entryId, pin: f.pin, name: f.name.trim() });
+      await reload();
+      flash(mode === 'join' ? 'You’re in! Now tap squares below. Remember your PIN.' : r.newPin ? 'PIN saved — remember it!' : 'Welcome back.');
+    } catch (e) { flash(String(e.message || e), false); } finally { setBusy(false); }
+  };
+  return (
+    <Panel title={canJoin ? 'Get in the pools' : 'Log in'} sub={canJoin ? `Joining is free — each box you pick costs ${B.money(state.config.entryFee)} and is in both games. Pick a PIN (4–8 digits) to protect your boxes.` : 'Entries are closed. Log in to see your squares.'}>
+      <div className="flex gap-2 mb-2">
+        {canJoin && <Btn small kind={mode === 'join' ? 'gold' : 'ghost'} onClick={() => setMode('join')}>New entry</Btn>}
+        <Btn small kind={mode === 'login' ? 'gold' : 'ghost'} onClick={() => setMode('login')}>I already entered</Btn>
+      </div>
+      <div className="space-y-2">
+        <input value={f.name} onChange={e => setF(x => ({ ...x, name: e.target.value }))} placeholder={mode === 'login' ? 'Start typing your name' : 'Your full name (first and last)'} autoComplete="off" style={inputStyle} />
+        {mode === 'login' && suggestions.length > 0 && (
+          <div className="flex gap-2 flex-wrap">
+            {suggestions.map(n => <button key={n} type="button" onClick={() => setF(x => ({ ...x, name: n }))} style={{ background: T.panel2, border: `1px solid ${T.line}`, color: T.cream, borderRadius: 999, padding: '4px 12px', fontSize: 13, fontWeight: 700 }}>{n}</button>)}
+          </div>
+        )}
+        {mode === 'join' && <input type="email" value={f.email} onChange={e => setF(x => ({ ...x, email: e.target.value }))} placeholder="Your email address (so the organizer can reach you)" autoComplete="email" style={inputStyle} />}
+        <input type="password" inputMode="numeric" value={f.pin} onChange={e => setF(x => ({ ...x, pin: e.target.value }))} onKeyDown={e => e.key === 'Enter' && submit()} placeholder={mode === 'join' ? 'Choose a 4–8 digit PIN' : 'Your PIN (or choose one if the organizer added you)'} style={inputStyle} />
+        <Btn disabled={busy || !f.name.trim() || f.pin.length < 4 || (mode === 'join' && !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(f.email.trim()))} onClick={submit}>{mode === 'join' ? 'Enter the pools' : 'Log in'}</Btn>
+      </div>
+    </Panel>
+  );
+}
+
+function MePanel({ state, entry, mine, open, onLogout }) {
+  const cap = B.squareCap(state);
+  return (
+    <Panel tone={T.gold}>
+      <div className="flex items-center justify-between gap-2 flex-wrap">
+        <div><b style={{ color: T.gold }}>{entry.name}</b> <span style={{ color: T.muted, fontSize: 12 }}>· {mine.length} box{mine.length === 1 ? '' : 'es'} = {B.money(B.owedBy(state, entry.id))} · {B.paidBy(entry) >= B.owedBy(state, entry.id) && mine.length > 0 ? '✅ paid' : B.paidBy(entry) > 0 ? `paid ${B.money(B.paidBy(entry))} — ${B.money(Math.max(0, B.owedBy(state, entry.id) - B.paidBy(entry)))} to go` : '⏳ not paid yet'}</span></div>
+        <span className="flex gap-3 items-center">
+          <button className="underline" style={{ color: T.muted, fontSize: 12 }} onClick={onLogout}>not you?</button>
+        </span>
+      </div>
+      <div style={{ fontSize: 14, marginTop: 4 }}>
+        {open ? <>You have <b>{mine.length}</b> square{mine.length === 1 ? '' : 's'}{cap ? ` (up to ${cap})` : ''}. Tap any open square to take it — you can take as many as you like. Tap one of yours to give it back.</> : <>Squares are locked. You have {mine.length}.</>}
+      </div>
+      {B.owedBy(state, entry.id) > B.paidBy(entry) && !state.config.beta && state.config.payInfo && <div style={{ color: T.muted, fontSize: 12, marginTop: 6 }}>{state.config.payInfo}</div>}
+    </Panel>
+  );
+}
+
+function GameTabs({ games, states, gid, setGid }) {
+  return (
+    <div className="grid gap-2" style={{ gridTemplateColumns: `repeat(${games.length}, minmax(0,1fr))` }}>
+      {games.map(g => {
+        const gs = states[g.id]; const on = g.id === gid;
+        return (
+          <button key={g.id} onClick={() => setGid(g.id)} style={{ textAlign: 'center', background: on ? T.panel2 : T.panel, border: `2px solid ${on ? T.gold : T.line}`, borderRadius: 10, padding: '8px 4px' }}>
+            <div style={{ fontWeight: 800, fontSize: 13 }}>{g.tbd ? g.short : (g.short || `${g.away} @ ${g.home}`)}</div>
+            <div style={{ color: gs?.state === 'in' ? T.blue : T.muted, fontSize: 11 }}>{gs && gs.state !== 'pre' ? `${gs.away.score}–${gs.home.score} · ${fmtStatus(g, gs)}` : g.when.replace(/^[A-Za-z]{3} (Jan|Dec) \d+ · /, '')}</div>
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+function GamePanel({ state, games, game, me, onCell, adminAssign }) {
+  const gs = games[game.id];
+  const settled = useMemo(() => B.settleGame(state, gs, game.id), [state, gs, game.id]);
+  const live = B.liveSquare(state, gs, game.id);
+  const amts = B.payoutAmounts(state);
+  const winMap = {}; settled.forEach(p => { if (p.square != null) (winMap[p.square] = winMap[p.square] || []).push(p.short); });
+  const nameOf = (id) => state.entries.find(e => e.id === id)?.name;
+  const ax = B.axesFor(state.axes, game.id);
+  const line = (side) => { const l = gs?.[side]?.lines || []; return [0, 1, 2, 3].map(i => (l[i] == null ? '–' : l[i])).concat(l.length > 4 ? [l.slice(4).reduce((s, x) => s + x, 0)] : []); };
+  return (
+    <Panel title={game.label} sub={gs && gs.state !== 'pre' ? `${game.when} · ${fmtStatus(game, gs)}` : game.when}>
+      {/* scoreboard */}
+      <div style={{ overflowX: 'auto', marginBottom: 10 }}>
+        <table style={{ width: '100%', fontSize: 13, borderCollapse: 'collapse' }}>
+          <thead><tr style={{ color: T.muted, fontSize: 11 }}><th align="left"></th><th>Q1</th><th>Q2</th><th>Q3</th><th>Q4</th>{(gs?.away?.lines?.length || 0) > 4 && <th>OT</th>}<th>T</th></tr></thead>
+          <tbody>
+            {[['away', game.awayName], ['home', game.homeName]].map(([side, nm]) => (
+              <tr key={side} style={{ borderTop: `1px solid ${T.line}` }}>
+                <td style={{ padding: '4px 0', fontWeight: 800 }}>{nm}</td>
+                {line(side).map((v, i) => <td key={i} align="center" style={{ color: T.muted }}>{v}</td>)}
+                <td align="center" style={{ fontWeight: 900, color: T.gold }}>{gs && gs.state !== 'pre' ? gs[side].score : '–'}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+
+      <div style={{ color: T.muted, fontSize: 12, marginBottom: 4 }}>
+        <b style={{ color: T.cream }}>{game.homeName}</b> score across the top · <b style={{ color: T.cream }}>{game.awayName}</b> score down the side {ax ? '' : '· the 0–9 numbers are hidden until the commissioner reveals them before kickoff'}
+      </div>
+      <div style={{ display: 'grid', gridTemplateColumns: 'auto auto repeat(10, minmax(0,1fr))', gap: 2, maxWidth: 520, margin: '0 auto' }}>
+        <div /><div />
+        <div style={{ gridColumn: '3 / span 10', textAlign: 'center', background: 'rgba(210,59,52,0.18)', border: `1px solid ${T.red}`, color: '#FFB3AE', borderRadius: 4, fontWeight: 900, fontSize: 12, letterSpacing: 2, textTransform: 'uppercase', padding: '2px 0' }}>{game.homeName} ▸</div>
+        <div style={{ gridColumn: 1, gridRow: '3 / span 10', writingMode: 'vertical-rl', transform: 'rotate(180deg)', textAlign: 'center', background: 'rgba(67,196,111,0.15)', border: `1px solid ${T.green}`, color: '#A8F0C0', borderRadius: 4, fontWeight: 900, fontSize: 12, letterSpacing: 2, textTransform: 'uppercase', padding: '0 3px' }}>{game.awayName}</div>
+        <div /><div />
+        {Array.from({ length: 10 }, (_, c) => <div key={c} align="center" style={{ background: T.red, color: '#fff', borderRadius: 4, fontWeight: 800, fontSize: 13, padding: '2px 0', textAlign: 'center' }}>{ax ? ax.cols[c] : '?'}</div>)}
+        {Array.from({ length: 10 }, (_, r) => (
+          <React.Fragment key={r}>
+            <div style={{ background: T.green, color: '#06210F', borderRadius: 4, fontWeight: 800, fontSize: 13, padding: '0 6px', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>{ax ? ax.rows[r] : '?'}</div>
+            {Array.from({ length: 10 }, (_, c) => {
+              const i = r * 10 + c; const owner = state.squares[i]; const isMine = me && owner === me.id; const w = winMap[i]; const myWin = !!w && isMine; const isLive = live === i;
+              return (
+                <button key={c} onClick={() => onCell(i)} title={owner ? nameOf(owner) : 'Open square'} className={myWin ? 'xm-win' : isLive ? 'xm-pend' : undefined}
+                  style={{ animation: myWin ? 'xm-glow 1.6s ease-in-out infinite' : isLive ? 'xm-pend 1.8s ease-in-out infinite' : undefined, aspectRatio: '1 / 1', minWidth: 0, borderRadius: 4, fontSize: 10, fontWeight: 800, lineHeight: 1, padding: 0, overflow: 'hidden', position: 'relative',
+                    background: owner ? '#E4E0D0' : '#0A130E', color: owner ? '#000' : T.line, fontWeight: 700,
+                    border: myWin ? `2px solid ${T.green}` : w ? `2px dashed ${T.cream}` : isLive ? `2px solid ${T.blue}` : `1px solid ${T.line}` }}>
+                  {owner ? (isMine ? <span style={{ color: '#7A1FE0', fontWeight: 900, fontSize: 12, animation: 'xm-mine 2s ease-in-out infinite' }}>{initials(nameOf(owner))}</span> : initials(nameOf(owner))) : '·'}
+                  {w && <>
+                    {myWin && <>
+                      <span className="xm-sp" style={{ position: 'absolute', top: 0, left: 1, fontSize: 9, color: '#CFFFE0', animation: 'xm-spark 1.4s ease-in-out infinite' }}>✦</span>
+                      <span className="xm-sp" style={{ position: 'absolute', top: 2, right: 1, fontSize: 8, color: '#fff', animation: 'xm-spark 1.4s ease-in-out .5s infinite' }}>✦</span>
+                      <span className="xm-sp" style={{ position: 'absolute', top: '40%', left: '45%', fontSize: 7, color: '#CFFFE0', animation: 'xm-spark 1.4s ease-in-out .9s infinite' }}>✦</span></>}
+                    <span style={{ position: 'absolute', left: 0, right: 0, bottom: 0, background: myWin ? T.green : '#3A4A41', color: myWin ? '#06210F' : T.cream, fontSize: 7, fontWeight: 800, padding: '1px 0' }}>{w.join('/')}</span></>}
+                </button>
+              );
+            })}
+          </React.Fragment>
+        ))}
+      </div>
+      <div style={{ color: T.muted, fontSize: 11, marginTop: 6 }}>
+        <b style={{ color: '#C79BFF', textShadow: '0 0 6px #B26BFF' }}>glowing purple initials = your boxes</b> (everyone else’s are plain black) · <span style={{ color: T.cream }}>▢</span> winning square (badge = which payout) · <span style={{ color: T.green }}>■</span> ✨ a winning square that's yours {gs?.state === 'in' && <><span style={{ color: T.blue }}>■</span> leading right now (not final)</>} · tap a square to see who has it
+      </div>
+
+      {/* payouts for this game */}
+      <div className="mt-3" style={{ fontSize: 13 }}>
+        {B.PAYOUTS.map((p, k) => {
+          const s = settled[k];
+          return (
+            <div key={p.key} className="flex items-center justify-between gap-2" style={{ borderTop: `1px solid ${T.line}`, padding: '6px 0' }}>
+              <div><b>{p.label}</b> <span style={{ color: T.muted, fontSize: 12 }}>{B.money(amts[k])}</span></div>
+              <div style={{ textAlign: 'right' }}>
+                {s ? (s.square == null ? <span style={{ color: T.muted }}>{s.away}–{s.home} · numbers not revealed yet</span>
+                  : s.ownerId ? <span><span style={{ color: T.muted }}>{game.away} {s.away} – {game.home} {s.home} → </span><b style={{ color: T.gold }}>{nameOf(s.ownerId)}</b></span>
+                    : <span style={{ color: T.muted }}>{s.away}–{s.home} · empty square (the organizer decides)</span>) : <span style={{ color: T.muted }}>not decided yet</span>}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    </Panel>
+  );
+}
+
+function Money({ state, games }) {
+  const pot = B.pots(state); const c = state.config; const amts = B.payoutAmounts(state);
+  const win = B.winnings(state, games);
+  const top = Object.entries(win).sort((a, b) => b[1] - a[1]);
+  return (
+    <div className="space-y-3">
+      <Panel title="Where the money goes" sub={`Based on ${pot.boxes} ${pot.boxes === 1 ? 'box' : 'boxes'} taken so far — it grows as people pick more.`}>
+        <table style={{ width: '100%', fontSize: 14, borderCollapse: 'collapse' }}>
+          <tbody>
+            <tr><td style={{ padding: '6px 0' }}>Total ({pot.boxes} {pot.boxes === 1 ? 'box' : 'boxes'} × {B.money(c.entryFee)})</td><td align="right"><b>{B.money(pot.total)}</b></td></tr>
+            <tr style={{ borderTop: `1px solid ${T.line}` }}><td style={{ padding: '6px 0' }}>🥩 Site fee ({B.money(c.siteFeePerGame)} per game × 2 games)</td><td align="right"><b>{B.money(pot.fee * 2)}</b></td></tr>
+            <tr style={{ borderTop: `1px solid ${T.line}` }}><td style={{ padding: '6px 0' }}>🏈 Prize pools ({B.money(c.perGamePerEntry)} per box × 2 games, minus the fee)</td><td align="right"><b>{B.money(pot.perGame * 2)}</b></td></tr>
+          </tbody>
+        </table>
+      </Panel>
+      <Panel title="Each game's pot" sub={`${B.money(pot.perGame)} per game after the ${B.money(pot.fee)} site fee, paid out four ways`}>
+        {B.PAYOUTS.map((p, k) => (
+          <div key={p.key} className="flex justify-between" style={{ borderTop: k ? `1px solid ${T.line}` : 'none', padding: '6px 0', fontSize: 14 }}>
+            <span>{p.label} <span style={{ color: T.muted, fontSize: 12 }}>({c.payoutPct[k]}%)</span></span><b>{B.money(amts[k])}</b>
+          </div>
+        ))}
+        <div style={{ color: T.muted, fontSize: 12, marginTop: 6 }}>Two games × four payouts = 8 winning squares. The same person can win more than once.</div>
+      </Panel>
+      <Panel title="Winnings so far">
+        {top.length === 0 ? <div style={{ color: T.muted, fontSize: 14 }}>Nobody has won anything yet.</div> : top.map(([id, v]) => (
+          <div key={id} className="flex justify-between" style={{ padding: '4px 0', fontSize: 14 }}><span>{state.entries.find(e => e.id === id)?.name}</span><b style={{ color: T.gold }}>{B.money(v)}</b></div>
+        ))}
+      </Panel>
+    </div>
+  );
+}
+
+function Entries({ state, games, me }) {
+  const win = B.winnings(state, games);
+  const rows = [...state.entries].sort((a, b) => a.name.localeCompare(b.name));
+  return (
+    <Panel title={`Entries (${rows.length})`} sub="Everyone in the pools and how many squares they hold.">
+      {rows.length === 0 && <div style={{ color: T.muted }}>No entries yet — be the first!</div>}
+      {rows.map(e => (
+        <div key={e.id} className="flex items-center justify-between" style={{ borderTop: `1px solid ${T.line}`, padding: '6px 0', fontSize: 14, background: me?.id === e.id ? 'rgba(235,194,90,0.08)' : 'transparent' }}>
+          <span>{e.name}{me?.id === e.id ? ' (you)' : ''} <span style={{ color: T.muted, fontSize: 12 }}>{B.owedBy(state, e.id) > 0 && B.paidBy(e) >= B.owedBy(state, e.id) ? '· paid' : ''}</span></span>
+          <span style={{ color: T.muted }}>{B.squaresOf(state, e.id).length} square{B.squaresOf(state, e.id).length === 1 ? '' : 's'}{win[e.id] ? <b style={{ color: T.gold }}> · {B.money(win[e.id])}</b> : null}</span>
+        </div>
+      ))}
+    </Panel>
+  );
+}
+
+function Rules({ state }) {
+  const c = state.config; const pct = c.payoutPct;
+  const Item = ({ h, children }) => <div style={{ marginBottom: 10 }}><div style={{ color: T.gold, fontWeight: 800 }}>{h}</div><div style={{ fontSize: 14, color: T.cream }}>{children}</div></div>;
+  return (
+    <Panel title="How it works">
+      <Item h="One entry per person">Everyone makes one entry (full name, email and a PIN). Joining is free — you pay for the boxes you pick.</Item>
+      <Item h={`${B.money(c.entryFee)} per box, both games`}>Each box costs {B.money(c.entryFee)}, and one box is in both championship games — {c.games.some(g => g.tbd) ? 'the AFC and NFC Championship games on Sunday, January 31 (the matchups are set once the divisional round finishes)' : c.games.map(g => `${g.label} (${g.when})`).join(' and ')}. {B.money(c.perGamePerEntry)} per game goes into each game’s pot, less a {B.money(c.siteFeePerGame)} per-game site fee. One box is {B.money(c.entryFee)}, two boxes are {B.money(c.entryFee * 2)}, three are {B.money(c.entryFee * 3)}, and so on.</Item>
+      <Item h="Your boxes">Pick as many boxes as you like on the 10×10 grid. You hold the same boxes in both games. Until picking closes you can give a box back and take a different one — what you owe is always {B.money(c.entryFee)} × the boxes you hold.</Item>
+      <Item h="The numbers">The 0–9 numbers stay hidden while people pick. When picking closes, the commissioner locks the grid and the digits are drawn at random for the columns and the rows — a separate draw for each game, so every game has its own numbers — then revealed to everyone before the first kickoff. After that nobody can change anything. The home team is across the top and the away team is down the side.</Item>
+      <Item h="Winning">Take the last digit of each team's score at the end of the 1st quarter, halftime, the 3rd quarter and the final. Where that row and column meet is the winning square. Four winners per game: {B.PAYOUTS.map((p, k) => `${p.label} ${pct[k]}%`).join(' · ')}. The final score includes overtime.</Item>
+      <Item h="The pot">Each game takes in {B.money(c.perGamePerEntry)} × the number of boxes taken, and {B.money(c.siteFeePerGame)} per game comes off the top as the site fee. The rest is the prize pot, paid out by the percentages above. For example, 40 boxes = {B.money(40 * c.perGamePerEntry)} in, {B.money(40 * c.perGamePerEntry - c.siteFeePerGame)} to winners per game; all 100 boxes = {B.money(100 * c.perGamePerEntry)} in, {B.money(100 * c.perGamePerEntry - c.siteFeePerGame)} to winners per game.</Item>
+      <Item h="Empty boxes">Boxes nobody takes aren't in the pot. If an empty box wins a quarter, the organizer decides what happens to that prize.</Item>
+      <Item h="Scores">Scores update on their own during the games. If ESPN is ever wrong the commissioner can correct it.</Item>
+    </Panel>
+  );
+}
+
+function BackupsPanel({ adminHash, pool, run, busy, flash }) {
+  const [list, setList] = useState(null);
+  const load = useCallback(() => api({ action: 'adminListBackups', adminHash }, pool).then(r => setList(r.backups || [])).catch(() => setList([])), [adminHash, pool]);
+  useEffect(() => { load(); }, [load]);
+  const when = (t) => new Date(t).toLocaleString('en-US', { timeZone: 'America/New_York', weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', second: '2-digit' });
+  const what = (a) => ({ claimSquare: 'box picked', releaseSquare: 'box removed', join: 'someone joined', adminAssign: 'admin changed a box', adminRemoveEntry: 'person removed', adminSetPaid: 'payment marked', adminDraw: 'numbers drawn', adminReveal: 'numbers revealed', adminUnlock: 'unlocked', adminRestoreBackup: 'backup restored' }[a] || a || 'change');
+  const restore = async (b) => {
+    if (!window.confirm(`Restore the pool to how it was BEFORE this change?\n\n${when(b.t)} — ${what(b.action)}${b.who ? ' by ' + b.who : ''}\n(${b.boxes} boxes, ${b.entries} people at that moment)\n\nEverything since then will be replaced. The current pool is saved first, so you can undo this.`)) return;
+    const r = await run({ action: 'adminRestoreBackup', adminHash, id: b.id }, 'Restored.'); if (r) load();
+  };
+  const download = async () => {
+    try {
+      const r = await api({ action: 'adminExportBackup', adminHash }, pool);
+      const blob = new Blob([JSON.stringify(r.backup, null, 2)], { type: 'application/json' });
+      const a = document.createElement('a'); a.href = URL.createObjectURL(blob);
+      a.download = `boxes-of-beef-backup-${new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-')}.json`; document.body.appendChild(a); a.click(); a.remove();
+      flash('Backup file downloaded.');
+    } catch (e) { flash(String(e.message || e), false); }
+  };
+  const fromFile = (ev) => {
+    const f = ev.target.files?.[0]; ev.target.value = ''; if (!f) return;
+    const rd = new FileReader();
+    rd.onload = async () => {
+      let backup; try { backup = JSON.parse(String(rd.result)); } catch (e) { flash('That file could not be read.', false); return; }
+      const n = (backup?.state?.squares || []).filter(Boolean).length;
+      if (!window.confirm(`Restore the pool from this file?\n\n${n} boxes, ${(backup?.state?.entries || []).length} people (saved ${backup?.exportedAt || 'unknown'}).\n\nThe current pool is saved first, so you can undo this.`)) return;
+      const r = await run({ action: 'adminRestoreFile', adminHash, backup }, 'Restored from file.'); if (r) load();
+    };
+    rd.readAsText(f);
+  };
+  return (
+    <Panel title="Backups" sub="Every change saves the pool as it was just before. Pick a moment to go back to, or keep a backup file of your own.">
+      <div className="flex gap-2 flex-wrap mb-2">
+        <Btn small kind="gold" disabled={busy} onClick={download}>⬇️ Download a backup file</Btn>
+        <label style={{ display: 'inline-block' }}><span style={{ background: 'transparent', border: `1px solid ${T.line}`, color: T.cream, borderRadius: 8, padding: '4px 10px', fontSize: 12, fontWeight: 700, cursor: 'pointer' }}>⬆️ Restore from a file…</span><input type="file" accept=".json,application/json" onChange={fromFile} style={{ display: 'none' }} /></label>
+        <Btn small kind="ghost" disabled={busy} onClick={load}>↻ Refresh</Btn>
+      </div>
+      {list === null && <div style={{ color: T.muted, fontSize: 12 }}>Loading…</div>}
+      {list && list.length === 0 && <div style={{ color: T.muted, fontSize: 12 }}>No changes saved yet.</div>}
+      {list && list.length > 0 && <div style={{ maxHeight: 280, overflowY: 'auto' }}>
+        {list.map(b => (
+          <div key={b.id} className="flex items-center justify-between gap-2" style={{ borderTop: `1px solid ${T.line}`, padding: '5px 0', fontSize: 12 }}>
+            <span><b>{when(b.t)}</b><div style={{ color: T.muted }}>{what(b.action)}{b.who ? ` · ${b.who}` : ''} — pool had {b.boxes} boxes, {b.entries} people before it</div></span>
+            <Btn small kind="ghost" disabled={busy} onClick={() => restore(b)}>Restore</Btn>
+          </div>
+        ))}
+      </div>}
+    </Panel>
+  );
+}
+
+function AdminPanel({ state, games, adminHash, run, busy, assignTo, setAssignTo, flash, beta, pool }) {
+  const c = state.config;
+  const tomorrow = () => new Date(Date.now() + 864e5).toLocaleDateString('en-CA', { timeZone: 'America/New_York' }).replace(/-/g, '');
+  const [gdate, setGdate] = useState(tomorrow());
+  const [cdate, setCdate] = useState('20270131');
+  const [payInfo, setPayInfo] = useState(c.payInfo || '');
+  const [pct, setPct] = useState(c.payoutPct.map(String));
+  const [fee, setFee] = useState(String(c.siteFeePerGame ?? 25));
+  const [nm, setNm] = useState('');
+  const [emails, setEmails] = useState({});
+  useEffect(() => { api({ action: 'adminEntries', adminHash }, pool).then(r => setEmails(Object.fromEntries((r.entries || []).map(x => [x.id, x.email])))).catch(() => {}); }, [state.entries.length, adminHash]); // eslint-disable-line
+  const act = (action, payload, ok) => run({ action, adminHash, ...payload }, ok);
+  const sorted = [...state.entries].sort((a, b) => a.name.localeCompare(b.name));
+  const filled = state.squares.filter(Boolean).length;
+  return (
+    <div className="space-y-3">
+      {beta && (
+        <Panel title="Practice games" sub="The beta pool plays 2 random real NFL games from whatever day you choose. Picking new games clears the numbers (entries and squares stay).">
+          <div className="flex items-end gap-2 flex-wrap">
+            <label style={{ fontSize: 12, color: T.muted }}>Game day (YYYYMMDD)<input value={gdate} onChange={e => setGdate(e.target.value)} inputMode="numeric" style={{ ...inputStyle, width: 130 }} /></label>
+            <Btn small disabled={busy} onClick={() => act('adminPickGames', { date: gdate }, 'Picked 2 random games.')}>🎲 Pick 2 random games</Btn>
+            <Btn small kind="red" disabled={busy} onClick={() => { if (window.confirm('Wipe ALL practice entries, squares and numbers?')) act('adminResetBeta', {}, 'Practice pool reset.'); }}>Reset practice pool</Btn>
+          </div>
+          <div style={{ color: T.muted, fontSize: 12, marginTop: 6 }}>{c.games.length ? `Playing: ${c.games.map(g => `${g.label} (${g.when})`).join('  ·  ')}` : 'No games picked yet.'}</div>
+        </Panel>
+      )}
+      {!beta && (
+        <Panel title="Championship games" sub={c.games.some(g => g.tbd) ? '⚠️ The matchups are not loaded yet — the page shows “AFC Championship / NFC Championship” placeholders. After the divisional round (Jan 23–24), press the button to pull the two real games and kickoff times from ESPN. Picking and drawing stay blocked until then.' : 'Loaded from ESPN. If a kickoff time moves, press the button again (only possible before the numbers are drawn).'}>
+          <div className="flex items-end gap-2 flex-wrap">
+            <label style={{ fontSize: 12, color: T.muted }}>Game day (YYYYMMDD)<input value={cdate} onChange={e => setCdate(e.target.value)} inputMode="numeric" style={{ ...inputStyle, width: 130 }} /></label>
+            <Btn small disabled={busy || state.axesDrawn} onClick={() => act('adminLoadGames', { date: cdate }, 'Games loaded from ESPN.')}>🏈 Load games from ESPN</Btn>
+            <Btn small kind="ghost" disabled={busy || state.axesDrawn} onClick={() => { if (window.confirm('Load whatever ESPN lists for that date, even if it isn’t exactly 2 games?')) act('adminLoadGames', { date: cdate, force: true }, 'Games loaded.'); }}>Load anyway</Btn>
+          </div>
+          <div style={{ color: T.muted, fontSize: 12, marginTop: 6 }}>{c.games.some(g => g.tbd) ? 'Not loaded yet.' : `Playing: ${c.games.map(g => `${g.label} (${g.when})`).join('  ·  ')}`}</div>
+        </Panel>
+      )}
+      <Panel title="Picking & the draw" sub={`${filled} of 100 squares taken · ${state.entries.length} entries · numbers ${state.config.revealed ? 'REVEALED to everyone' : state.axesDrawn ? 'drawn but still HIDDEN (picking is locked)' : 'not drawn yet'}`}>
+        <div className="flex flex-wrap gap-2">
+          {!state.axesDrawn
+            ? <Btn small disabled={busy} onClick={() => { if (window.confirm('Lock picking and draw the numbers in secret? Everyone’s squares are final after this. Nobody sees the numbers until you reveal them.')) act('adminDraw', {}, 'Locked — numbers drawn but hidden.'); }}>🔒 Step 1: Lock picking & draw (hidden)</Btn>
+            : <>
+              {!state.config.revealed && <Btn small disabled={busy} onClick={() => { if (window.confirm('Reveal the numbers to everyone now?')) act('adminReveal', {}, 'Numbers revealed!'); }}>👁 Step 2: Reveal the numbers</Btn>}
+              {!state.config.revealed && <Btn small kind="ghost" disabled={busy} onClick={() => { if (window.confirm('Redraw the (hidden) numbers?')) act('adminDraw', { redraw: true }, 'Redrawn (still hidden).'); }}>Redraw</Btn>}
+              <Btn small kind="red" disabled={busy} onClick={() => { if (window.confirm('Unlock and clear the numbers? People can pick squares again.')) act('adminUnlock', {}, 'Unlocked.'); }}>Unlock</Btn>
+            </>}
+          <Btn small kind="ghost" disabled={busy} onClick={() => act('adminConfig', { patch: { joinOpen: c.joinOpen === false } }, c.joinOpen === false ? 'New entries allowed.' : 'New entries closed.')}>{c.joinOpen === false ? 'Re-open new entries' : 'Close new entries'}</Btn>
+        </div>
+        <div style={{ color: T.muted, fontSize: 12, marginTop: 6 }}>Do both steps before the first game kicks off on Sunday, Jan 31 (after the games are loaded above). Safety net: if the first game kicks off and the numbers still aren’t drawn/revealed, the site draws and reveals them automatically so the games can be scored.</div>
+      </Panel>
+
+      <Panel title="Settings">
+        <label style={{ fontSize: 12, color: T.muted }}>Site fee per game, taken off the top of each game’s pot ($)<input value={fee} onChange={e => setFee(e.target.value)} inputMode="decimal" style={{ ...inputStyle, width: 90 }} /></label>
+        <div style={{ fontSize: 12, color: T.muted, margin: '8px 0 2px' }}>Payout % (Q1 · Half · Q3 · Final — must add to 100)</div>
+        <div className="flex gap-2">{pct.map((v, i) => <input key={i} value={v} onChange={e => setPct(p => p.map((x, j) => (j === i ? e.target.value : x)))} inputMode="decimal" style={{ ...inputStyle, width: 70 }} />)}</div>
+        <label style={{ fontSize: 12, color: T.muted, display: 'block', marginTop: 8 }}>Payment instructions (shown to people who haven’t paid yet)<textarea value={payInfo} onChange={e => setPayInfo(e.target.value)} rows={2} style={{ ...inputStyle, resize: 'vertical' }} /></label>
+        <div className="mt-2"><Btn small disabled={busy} onClick={() => act('adminConfig', { patch: { siteFeePerGame: fee, payoutPct: pct, payInfo } }, 'Settings saved.')}>Save settings</Btn></div>
+      </Panel>
+
+      <Panel title="Entries" sub={`Collected ${B.money(state.entries.reduce((t, e) => t + B.paidBy(e), 0))} of ${B.money(B.pots(state).total)} owed. Mark who has paid; “Give squares” lets you tap the grid above to hand squares to someone.`}>
+        <div className="flex gap-2 mb-2">
+          <input value={nm} onChange={e => setNm(e.target.value)} placeholder="Add someone by name" style={inputStyle} />
+          <Btn small disabled={busy || !nm.trim()} onClick={async () => { const r = await act('adminAddEntry', { name: nm }, 'Added.'); if (r) setNm(''); }}>Add</Btn>
+        </div>
+        {Object.values(emails).some(Boolean) && <div className="mb-2"><Btn small kind="ghost" onClick={() => { const list = Object.values(emails).filter(Boolean).join(', '); (navigator.clipboard ? navigator.clipboard.writeText(list) : Promise.reject()).then(() => flash('All emails copied.', true)).catch(() => window.prompt('Copy these emails:', list)); }}>📋 Copy all emails</Btn></div>}
+        {sorted.map(e => (
+          <div key={e.id} className="flex items-center justify-between gap-2 flex-wrap" style={{ borderTop: `1px solid ${T.line}`, padding: '6px 0', fontSize: 13, background: assignTo === e.id ? 'rgba(235,194,90,0.1)' : 'transparent' }}>
+            <span><b>{e.name}</b> <span style={{ color: T.muted }}>{B.squaresOf(state, e.id).length} box{B.squaresOf(state, e.id).length === 1 ? '' : 'es'} · owes {B.money(B.owedBy(state, e.id))} · paid {B.money(B.paidBy(e))}{e.hasPin ? '' : ' · no PIN yet'}</span>{emails[e.id] && <div><a href={`mailto:${emails[e.id]}`} style={{ color: T.blue, fontSize: 12 }}>{emails[e.id]}</a></div>}</span>
+            <span className="flex gap-1 flex-wrap">
+              <Btn small kind={assignTo === e.id ? 'gold' : 'ghost'} onClick={() => setAssignTo(assignTo === e.id ? '' : e.id)}>{assignTo === e.id ? 'Giving squares…' : 'Give squares'}</Btn>
+              {(() => { const owed = B.owedBy(state, e.id); const paid = B.paidBy(e); const full = owed > 0 && paid >= owed; return (<>
+                <Btn small kind={full ? 'green' : 'ghost'} disabled={busy} onClick={() => act('adminSetPaid', { entryId: e.id, paid: !full })}>{full ? 'Paid ✓' : owed ? `Mark paid (${B.money(owed)})` : 'No boxes yet'}</Btn>
+                <Btn small kind="ghost" disabled={busy} onClick={() => { const v = window.prompt(`How many dollars has ${e.name} paid so far? (They owe ${B.money(owed)}.)`, String(paid)); if (v != null && v.trim() !== '') act('adminSetPaid', { entryId: e.id, amount: v.replace(/[^0-9.]/g, '') }, 'Payment updated.'); }}>$ {paid}</Btn></>); })()}
+              <Btn small kind="ghost" disabled={busy} onClick={() => { if (window.confirm(`Reset ${e.name}'s PIN? They'll choose a new one next time they log in.`)) act('adminResetPin', { entryId: e.id }, 'PIN reset.'); }}>Reset PIN</Btn>
+              <Btn small kind="red" disabled={busy} onClick={() => { if (window.confirm(`Remove ${e.name} and free their squares?`)) act('adminRemoveEntry', { entryId: e.id, force: true }, 'Removed.'); }}>Remove</Btn>
+            </span>
+          </div>
+        ))}
+        {assignTo && <div style={{ color: T.gold, fontSize: 12, marginTop: 6 }}>Tap an empty square in the grid above to give it to {state.entries.find(e => e.id === assignTo)?.name}; tap one of theirs to take it back.</div>}
+      </Panel>
+
+      <BackupsPanel adminHash={adminHash} pool={pool} run={run} busy={busy} flash={flash} />
+      <Panel title="Scores" sub="Scores come from ESPN automatically while games are on. Use this only if something is wrong.">
+        <div className="flex gap-2 mb-2"><Btn small kind="ghost" disabled={busy} onClick={() => act('adminSync', {}, 'Checked ESPN.')}>Check ESPN now</Btn></div>
+        {c.games.map(g => <ScoreFix key={g.id} game={g} gs={games[g.id]} act={act} busy={busy} />)}
+      </Panel>
+    </div>
+  );
+}
+
+function ScoreFix({ game, gs, act, busy }) {
+  const [open, setOpen] = useState(false);
+  const mk = (side) => Array.from({ length: 5 }, (_, i) => (gs?.[side]?.lines?.[i] ?? ''));
+  const [away, setAway] = useState(mk('away'));
+  const [home, setHome] = useState(mk('home'));
+  const [st, setSt] = useState(gs?.state || 'in');
+  const [period, setPeriod] = useState(String(gs?.period || 1));
+  const nums = (a) => a.map(v => (v === '' ? null : Number(v))).filter(v => v != null);
+  return (
+    <div style={{ borderTop: `1px solid ${T.line}`, padding: '8px 0' }}>
+      <button onClick={() => setOpen(o => !o)} style={{ color: T.gold, fontWeight: 800, fontSize: 13 }}>{open ? '▼' : '▶'} {game.label} {gs?.manual ? '(manually set)' : ''}</button>
+      {open && (
+        <div className="space-y-2 mt-2">
+          <div style={{ color: T.muted, fontSize: 12 }}>Points scored in each quarter (leave a box empty if that quarter hasn’t finished). 5th box = overtime.</div>
+          {[['away', game.awayName, away, setAway], ['home', game.homeName, home, setHome]].map(([k, nm, arr, set]) => (
+            <div key={k} className="flex items-center gap-1"><span style={{ width: 70, fontSize: 12 }}>{nm}</span>{arr.map((v, i) => <input key={i} value={v} onChange={e => set(a => a.map((x, j) => (j === i ? e.target.value : x)))} inputMode="numeric" style={{ ...inputStyle, width: 46, padding: '6px 4px', textAlign: 'center' }} />)}</div>
+          ))}
+          <div className="flex items-center gap-2">
+            <select value={st} onChange={e => setSt(e.target.value)} style={{ ...inputStyle, width: 'auto' }}><option value="pre">Not started</option><option value="in">In progress</option><option value="post">Final</option></select>
+            {st === 'in' && <label style={{ fontSize: 12, color: T.muted }}>Quarter <input value={period} onChange={e => setPeriod(e.target.value)} inputMode="numeric" style={{ ...inputStyle, width: 50, display: 'inline-block' }} /></label>}
+          </div>
+          <div className="flex gap-2">
+            <Btn small disabled={busy} onClick={() => act('adminSetScore', { gameId: game.id, state: st, period, away: nums(away), home: nums(home) }, 'Score saved (manual — ESPN will no longer overwrite it).')}>Save score</Btn>
+            {gs?.manual && <Btn small kind="ghost" disabled={busy} onClick={() => act('adminSetScore', { gameId: game.id, clear: true }, 'Back to automatic scores.')}>Back to automatic</Btn>}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

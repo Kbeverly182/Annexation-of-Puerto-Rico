@@ -163,7 +163,7 @@ export default function Boxes({ beta = false }) {
       {toast && <div style={{ position: 'fixed', left: 12, right: 12, bottom: 16, zIndex: 70, background: toast.ok ? '#14331F' : '#4A1712', border: `1px solid ${toast.ok ? T.green : T.red}`, color: T.cream, borderRadius: 10, padding: '10px 14px', fontSize: 14 }}>{toast.msg}</div>}
 
       <div className="grid grid-cols-3 gap-3 text-center" style={{ marginBottom: 12 }}>
-        {[['Per box (both games)', B.money(c.entryFee)], ['Per game pot', `${B.money(c.perGamePerEntry)} × boxes`], ['Boxes taken', `${pot.boxes} of 100`]].map(([k, v]) => (
+        {[['Per box (covers both games)', B.money(c.entryFee)], ['Per game pot', `${B.money(c.perGamePerEntry)} × boxes`], ['Boxes taken', `${pot.boxes} of 100`]].map(([k, v]) => (
           <div key={k} style={{ background: T.panel, border: `1px solid ${T.line}`, borderRadius: 10, padding: '10px 6px' }}>
             <div style={{ color: T.muted, fontSize: 11, letterSpacing: 1, textTransform: 'uppercase' }}>{k}</div>
             <div style={{ color: T.gold, fontWeight: 800, fontSize: 18 }}>{v}</div>
@@ -199,22 +199,40 @@ export default function Boxes({ beta = false }) {
 const THEME_CSS = `
 @keyframes xm-fall { 0% { transform: translateY(-5vh) translateX(0); opacity: 0; } 10% { opacity: .9; } 100% { transform: translateY(105vh) translateX(var(--dx)); opacity: .2; } }
 @keyframes xm-twinkle { 0%,100% { opacity: 1; filter: brightness(1.25); } 50% { opacity: .45; filter: brightness(.8); } }
+@keyframes xm-clashL { 0%,55%,100% { transform: translateX(-14px) rotate(-3deg); } 70% { transform: translateX(8px) rotate(4deg); } 80% { transform: translateX(-4px) rotate(-1deg); } }
+@keyframes xm-clashR { 0%,55%,100% { transform: translateX(14px) rotate(3deg); } 70% { transform: translateX(-8px) rotate(-4deg); } 80% { transform: translateX(4px) rotate(1deg); } }
+@keyframes xm-spark2 { 0%,62%,100% { opacity: 0; transform: scale(.3); } 70% { opacity: 1; transform: scale(1.25); } 85% { opacity: 0; transform: scale(1.6); } }
+.xm-clashL { animation: xm-clashL 2.4s ease-in-out infinite; } .xm-clashR { animation: xm-clashR 2.4s ease-in-out infinite; } .xm-spark2 { animation: xm-spark2 2.4s ease-in-out infinite; }
 @keyframes xm-bounce { 0%,100% { transform: translateY(0) rotate(0deg); } 50% { transform: translateY(-9px) rotate(180deg); } }
 @keyframes xm-glow { 0%,100% { box-shadow: 0 0 6px 1px #43C46F; } 50% { box-shadow: 0 0 16px 4px #7CF5A4; } }
 @keyframes xm-mine { 0%,100% { text-shadow: 0 0 3px #B26BFF, 0 0 6px #B26BFF; } 50% { text-shadow: 0 0 6px #D3A8FF, 0 0 12px #B26BFF, 0 0 18px #B26BFF; } }
 @keyframes xm-pend { 0%,100% { box-shadow: 0 0 5px 1px #6AA7FF; } 50% { box-shadow: 0 0 11px 2px #6AA7FF; } }
 @keyframes xm-spark { 0%,100% { opacity: 0; transform: scale(.4) rotate(0deg); } 50% { opacity: 1; transform: scale(1.1) rotate(90deg); } }
-@media (prefers-reduced-motion: reduce) { .xm-snow, .xm-bulb, .xm-ball, .xm-win, .xm-pend, .xm-sp { animation: none !important; } }
+@media (prefers-reduced-motion: reduce) { .xm-clashL, .xm-clashR, .xm-spark2, .xm-snow, .xm-bulb, .xm-ball, .xm-win, .xm-pend, .xm-sp { animation: none !important; } }
 `;
-function Football({ size = 60, bounce }) {
+// Two generic helmets (not any team's logo) that keep clashing: AFC in red on the left, NFC in blue on the right.
+function Helmet({ color, dark, label, flip, size = 84 }) {
   return (
-    <svg className={bounce ? 'xm-ball' : undefined} width={size} height={size} viewBox="0 0 100 100" aria-hidden="true" style={bounce ? { animation: 'xm-bounce 2.4s ease-in-out infinite', flexShrink: 0 } : { flexShrink: 0 }}>
-      <g transform="rotate(-35 50 50)">
-        <ellipse cx="50" cy="50" rx="44" ry="26" fill="#8B4A22" stroke="#1a0f08" strokeWidth="3" />
-        <path d="M50 29 V71 M40 42 H60 M38 50 H62 M40 58 H60" stroke="#F7F1E3" strokeWidth="3" fill="none" strokeLinecap="round" />
-        <path d="M14 38 Q 20 50 14 62 M86 38 Q 80 50 86 62" stroke="#F7F1E3" strokeWidth="3" fill="none" />
+    <svg width={size} height={size * 0.8} viewBox="0 0 110 88" aria-hidden="true" style={{ display: 'block', overflow: 'visible' }}>
+      <g transform={flip ? 'translate(110 0) scale(-1 1)' : undefined}>
+        <path d="M8 52 C6 24 28 8 54 9 C76 10 92 26 94 48 L94 58 L72 60 L68 72 L30 72 C16 70 8 62 8 52 Z" fill={color} stroke="#0a0f0c" strokeWidth="3" strokeLinejoin="round" />
+        <path d="M22 30 Q52 4 86 28" fill="none" stroke="#F7F1E3" strokeWidth="5" strokeLinecap="round" />
+        <path d="M24 30 Q54 8 86 28" fill="none" stroke={dark} strokeWidth="1.5" opacity="0.6" />
+        <circle cx="52" cy="50" r="7" fill="#0a0f0c" opacity="0.85" />
+        <path d="M88 44 L106 47 L106 66 L90 70 M90 54 L106 56 M89 62 L105 63" fill="none" stroke="#D9D9D9" strokeWidth="3.2" strokeLinecap="round" strokeLinejoin="round" />
+        <path d="M30 72 L36 80 L62 80 L68 72" fill="#222" stroke="#0a0f0c" strokeWidth="2" />
       </g>
+      <text x={flip ? 62 : 48} y="42" textAnchor="middle" fontFamily="Impact, Haettenschweiler, 'Arial Narrow Bold', sans-serif" fontSize="20" letterSpacing="1" fill="#FFFFFF" stroke="#0a0f0c" strokeWidth="1" paintOrder="stroke">{label}</text>
     </svg>
+  );
+}
+function HelmetClash() {
+  return (
+    <div aria-hidden="true" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', position: 'relative', paddingBottom: 4 }}>
+      <div className="xm-clashL"><Helmet color="#C8312B" dark="#6e0f0b" label="AFC" /></div>
+      <div className="xm-spark2" style={{ position: 'absolute', left: '50%', top: '38%', marginLeft: -16, fontSize: 30, lineHeight: 1 }}>💥</div>
+      <div className="xm-clashR"><Helmet color="#1F5FBF" dark="#0b2a5a" label="NFC" flip /></div>
+    </div>
   );
 }
 // faint football-field markings behind the header
@@ -238,9 +256,9 @@ function Shell({ children, right, beta, kicker, subtitle }) {
           </div>
           <div className="flex flex-col items-end gap-2">
             {right}
-            <Football size={60} bounce />
           </div>
         </div>
+        <div style={{ position: 'relative' }}><HelmetClash /></div>
         <div style={{ height: 10, background: CANDY }} />
       </div>
       <div className="max-w-3xl mx-auto px-4 py-4" style={{ paddingBottom: 90 }}>{children}</div>

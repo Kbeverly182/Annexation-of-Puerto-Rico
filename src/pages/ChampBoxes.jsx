@@ -204,6 +204,9 @@ const THEME_CSS = `
 @keyframes xm-clashR { 0%,55%,100% { transform: translateX(14px) rotate(3deg); } 70% { transform: translateX(-8px) rotate(-4deg); } 80% { transform: translateX(4px) rotate(1deg); } }
 @keyframes xm-spark2 { 0%,62%,100% { opacity: 0; transform: scale(.3); } 70% { opacity: 1; transform: scale(1.25); } 85% { opacity: 0; transform: scale(1.6); } }
 .xm-clashL { animation: xm-clashL 2.4s ease-in-out infinite; } .xm-clashR { animation: xm-clashR 2.4s ease-in-out infinite; } .xm-spark2 { animation: xm-spark2 2.4s ease-in-out infinite; }
+@keyframes xm-burn { 0% { border-color: #FFD23F; box-shadow: 0 0 5px 1px #FF7A00, 0 0 12px 3px rgba(255,190,0,.75), inset 0 0 5px rgba(255,120,0,.8); } 100% { border-color: #FF4A00; box-shadow: 0 0 9px 3px #FF4A00, 0 0 20px 6px rgba(255,140,0,.65), inset 0 0 9px rgba(255,200,0,.7); } }
+@keyframes xm-flick { 0% { transform: translateY(0) scale(1,1) rotate(-4deg); opacity: .95; } 50% { transform: translateY(-3px) scale(1.1,1.35) rotate(4deg); opacity: 1; } 100% { transform: translateY(0) scale(.95,1.1) rotate(-2deg); opacity: .9; } }
+@keyframes xm-bluebag { 0%,100% { filter: drop-shadow(0 0 5px #35A7FF) drop-shadow(0 0 12px #1E78FF); } 50% { filter: drop-shadow(0 0 10px #8FD3FF) drop-shadow(0 0 24px #2F8CFF); } }
 @keyframes xm-minute { 0%,100% { transform: rotate(-2deg) scale(1); } 50% { transform: rotate(-2deg) scale(1.05); } }
 .xm-minute { animation: xm-minute 2.2s ease-in-out infinite; }
 @keyframes xm-glowtxt { 0%,100% { text-shadow: 0 0 8px rgba(235,194,90,.55), 0 0 22px rgba(235,194,90,.35); } 50% { text-shadow: 0 0 14px rgba(255,225,130,.95), 0 0 36px rgba(235,194,90,.7); } }
@@ -212,7 +215,7 @@ const THEME_CSS = `
 @keyframes xm-mine { 0%,100% { text-shadow: 0 0 3px #B26BFF, 0 0 6px #B26BFF; } 50% { text-shadow: 0 0 6px #D3A8FF, 0 0 12px #B26BFF, 0 0 18px #B26BFF; } }
 @keyframes xm-pend { 0%,100% { box-shadow: 0 0 5px 1px #6AA7FF; } 50% { box-shadow: 0 0 11px 2px #6AA7FF; } }
 @keyframes xm-spark { 0%,100% { opacity: 0; transform: scale(.4) rotate(0deg); } 50% { opacity: 1; transform: scale(1.1) rotate(90deg); } }
-@media (prefers-reduced-motion: reduce) { .xm-minute, .xm-clashL, .xm-clashR, .xm-spark2, .xm-snow, .xm-bulb, .xm-ball, .xm-win, .xm-pend, .xm-sp { animation: none !important; } }
+@media (prefers-reduced-motion: reduce) { .xm-fl, .xm-burnbox, .xm-bluebag, .xm-minute, .xm-clashL, .xm-clashR, .xm-spark2, .xm-snow, .xm-bulb, .xm-ball, .xm-win, .xm-pend, .xm-sp { animation: none !important; } }
 `;
 // Two generic helmets (not any team's logo) that keep clashing: AFC in red on the left, NFC in blue on the right.
 function Helmet({ color, dark, label, flip, size = 84 }) {
@@ -327,6 +330,49 @@ function MePanel({ state, entry, mine, open, onLogout }) {
   );
 }
 
+// Flames licking around the box that's on the clock. `blue` = the cold-blue version used on the money bag.
+function Flames({ blue }) {
+  const spots = [
+    { l: '2%', t: -11, d: 0 }, { l: '36%', t: -14, d: 0.25 }, { l: '68%', t: -11, d: 0.5 },
+    { l: '-9%', t: '38%', d: 0.15 }, { l: '84%', t: '38%', d: 0.4 },
+    { l: '10%', t: '82%', d: 0.3 }, { l: '58%', t: '82%', d: 0.6 },
+  ];
+  return (
+    <>
+      {spots.map((f, i) => (
+        <span key={i} className="xm-fl" aria-hidden="true" style={{ position: 'absolute', left: f.l, top: f.t, fontSize: blue ? 15 : 13, lineHeight: 1, pointerEvents: 'none', zIndex: 4, filter: blue ? 'hue-rotate(195deg) saturate(1.6) brightness(1.15)' : undefined, animation: `xm-flick ${0.7 + (i % 3) * 0.13}s ease-in-out ${f.d}s infinite alternate` }}>🔥</span>
+      ))}
+    </>
+  );
+}
+
+// A money bag with the winner's full name on it and what they've won underneath. The person on the clock gets blue flames.
+function MoneyBag({ name, amount, minutes, onClock }) {
+  const parts = String(name || '').trim().split(/\s+/);
+  const lines = parts.length > 2 ? [parts.slice(0, Math.ceil(parts.length / 2)).join(' '), parts.slice(Math.ceil(parts.length / 2)).join(' ')] : parts;
+  const longest = Math.max(...lines.map(l => l.length), 1);
+  const fs = Math.max(8.5, Math.min(16, 78 / (longest * 0.62)));
+  return (
+    <div style={{ position: 'relative', width: 112, textAlign: 'center', paddingTop: onClock ? 10 : 0 }}>
+      {onClock && <Flames blue />}
+      <div className={onClock ? 'xm-bluebag' : undefined} style={{ animation: onClock ? 'xm-bluebag 1.6s ease-in-out infinite' : undefined }}>
+        <svg width="104" height="112" viewBox="0 0 120 130" aria-hidden="true" style={{ display: 'block', margin: '0 auto' }}>
+          <path d="M44 22 Q60 6 76 22 L72 34 L48 34 Z" fill="#B8873A" stroke="#4a2f0d" strokeWidth="3" strokeLinejoin="round" />
+          <path d="M40 24 Q34 10 46 8 Q52 14 60 14 Q68 14 74 8 Q86 10 80 24" fill="none" stroke="#4a2f0d" strokeWidth="3" strokeLinecap="round" />
+          <path d="M48 34 C10 52 4 96 18 114 C30 126 90 126 102 114 C116 96 110 52 72 34 Z" fill={onClock ? '#C99A4A' : '#C79444'} stroke="#4a2f0d" strokeWidth="3.5" strokeLinejoin="round" />
+          <path d="M46 36 L74 36" stroke="#4a2f0d" strokeWidth="5" strokeLinecap="round" />
+          <text x="60" y="62" textAnchor="middle" fontFamily="'Bungee', Impact, sans-serif" fontSize="22" fill="#2f4a12" stroke="#F4E3A8" strokeWidth="0.8" paintOrder="stroke">$</text>
+          {lines.map((l, i) => (
+            <text key={i} x="60" y={(lines.length === 1 ? 86 : 78) + i * (fs + 2)} textAnchor="middle" fontFamily="'Bungee', Impact, Arial Black, sans-serif" fontSize={fs} fill="#FFF8DC" stroke="#3a2408" strokeWidth="2.2" paintOrder="stroke" strokeLinejoin="round">{l}</text>
+          ))}
+        </svg>
+      </div>
+      <div style={{ fontFamily: "'Bungee', Impact, sans-serif", fontSize: 18, color: onClock ? '#8FD3FF' : T.gold, textShadow: onClock ? '0 0 10px #2F8CFF' : '0 0 6px rgba(235,194,90,.5)', marginTop: 2 }}>{B.money(amount)}</div>
+      <div style={{ color: T.muted, fontSize: 11 }}>{onClock ? '🔵 on the clock · ' : ''}{minutes} min{minutes === 1 ? '' : 's'}</div>
+    </div>
+  );
+}
+
 function GameTabs({ games, states, gid, setGid }) {
   return (
     <div className="grid gap-2" style={{ gridTemplateColumns: `repeat(${games.length}, minmax(0,1fr))` }}>
@@ -351,6 +397,10 @@ function GamePanel({ state, games, game, me, onCell, adminAssign }) {
   const [showAll, setShowAll] = useState(false);
   const winMap = {}; settled.forEach(p => { if (p.square != null) (winMap[p.square] = winMap[p.square] || []).push(p.label); });
   const tally = {}; settled.forEach(p => { if (p.ownerId) tally[p.ownerId] = (tally[p.ownerId] || 0) + 1; });
+  const liveOwner = live != null ? state.squares[live] : null;
+  // one money bag per person, in the order they first won; whoever is on the clock right now gets a bag too (even before their first minute is decided)
+  const bagIds = Object.keys(tally).sort((x, y) => settled.find(p => p.ownerId === x).idx - settled.find(p => p.ownerId === y).idx);
+  if (liveOwner && !bagIds.includes(liveOwner)) bagIds.push(liveOwner);
   const nameOf = (id) => state.entries.find(e => e.id === id)?.name;
   const ax = B.axesFor(state.axes, game.id);
   const line = (side) => { const l = gs?.[side]?.lines || []; return [0, 1, 2, 3].map(i => (l[i] == null ? '–' : l[i])).concat(l.length > 4 ? [l.slice(4).reduce((s, x) => s + x, 0)] : []); };
@@ -372,6 +422,15 @@ function GamePanel({ state, games, game, me, onCell, adminAssign }) {
         </table>
       </div>
 
+      {gs?.state === 'in' && (
+        <div style={{ textAlign: 'center', margin: '0 0 10px', padding: '8px 10px', borderRadius: 12, background: 'linear-gradient(180deg, rgba(255,120,0,.22), rgba(255,200,0,.07))', border: '2px solid #FF8A1F', boxShadow: '0 0 16px rgba(255,120,0,.45)' }}>
+          <div style={{ fontFamily: "'Bungee', Impact, sans-serif", color: '#FFD23F', fontSize: 'clamp(13px, 3.8vw, 17px)', letterSpacing: 0.5 }}>🔥 Currently on the clock!:</div>
+          <div style={{ fontFamily: "'Bungee', Impact, sans-serif", color: T.cream, fontSize: 'clamp(20px, 6vw, 30px)', lineHeight: 1.15, textShadow: '0 0 12px rgba(255,140,0,.8)' }}>
+            {live == null ? <span style={{ fontSize: 14, color: T.muted }}>numbers not revealed yet</span> : liveOwner ? nameOf(liveOwner) : <span style={{ color: T.muted }}>nobody — empty box</span>}
+          </div>
+          <div style={{ color: T.muted, fontSize: 12 }}>{game.away} {gs.away.score} – {game.home} {gs.home.score}</div>
+        </div>
+      )}
       <div style={{ color: T.muted, fontSize: 12, marginBottom: 4 }}>
         <b style={{ color: T.cream }}>{game.homeName}</b> score across the top · <b style={{ color: T.cream }}>{game.awayName}</b> score down the side {ax ? '' : '· the 0–9 numbers are hidden until the commissioner reveals them before kickoff'}
       </div>
@@ -387,10 +446,12 @@ function GamePanel({ state, games, game, me, onCell, adminAssign }) {
             {Array.from({ length: 10 }, (_, c) => {
               const i = r * 10 + c; const owner = state.squares[i]; const isMine = me && owner === me.id; const w = winMap[i]; const myWin = !!w && isMine; const isLive = live === i;
               return (
-                <button key={c} onClick={() => onCell(i)} title={owner ? nameOf(owner) : 'Open square'} className={myWin ? 'xm-win' : isLive ? 'xm-pend' : undefined}
-                  style={{ animation: myWin ? 'xm-glow 1.6s ease-in-out infinite' : isLive ? 'xm-pend 1.8s ease-in-out infinite' : undefined, aspectRatio: '1 / 1', minWidth: 0, borderRadius: 4, fontSize: 10, fontWeight: 800, lineHeight: 1, padding: 0, overflow: 'hidden', position: 'relative',
+                <div key={c} style={{ position: 'relative', minWidth: 0, zIndex: isLive ? 5 : 0 }}>
+                {isLive && <><div className="xm-burnbox" aria-hidden="true" style={{ position: 'absolute', inset: -2, borderRadius: 6, border: '3px solid #FFB020', pointerEvents: 'none', zIndex: 3, animation: 'xm-burn .8s ease-in-out infinite alternate' }} /><Flames /></>}
+                <button onClick={() => onCell(i)} title={owner ? nameOf(owner) : 'Open square'} className={myWin ? 'xm-win' : undefined}
+                  style={{ width: '100%', animation: myWin ? 'xm-glow 1.6s ease-in-out infinite' : undefined, aspectRatio: '1 / 1', minWidth: 0, borderRadius: 4, fontSize: 10, fontWeight: 800, lineHeight: 1, padding: 0, overflow: 'hidden', position: 'relative',
                     background: owner ? '#E4E0D0' : '#0A130E', color: owner ? '#000' : T.line, fontWeight: 700,
-                    border: myWin ? `2px solid ${T.green}` : w ? `2px dashed ${T.cream}` : isLive ? `2px solid ${T.blue}` : `1px solid ${T.line}` }}>
+                    border: myWin ? `2px solid ${T.green}` : w ? `2px dashed ${T.cream}` : `1px solid ${T.line}` }}>
                   {owner ? (isMine ? <span style={{ color: '#7A1FE0', fontWeight: 900, fontSize: 12, animation: 'xm-mine 2s ease-in-out infinite' }}>{initials(nameOf(owner))}</span> : initials(nameOf(owner))) : '·'}
                   {w && <>
                     {myWin && <>
@@ -399,13 +460,14 @@ function GamePanel({ state, games, game, me, onCell, adminAssign }) {
                       <span className="xm-sp" style={{ position: 'absolute', top: '40%', left: '45%', fontSize: 7, color: '#CFFFE0', animation: 'xm-spark 1.4s ease-in-out .9s infinite' }}>✦</span></>}
                     <span style={{ position: 'absolute', left: 0, right: 0, bottom: 0, background: myWin ? T.green : '#3A4A41', color: myWin ? '#06210F' : T.cream, fontSize: 7, fontWeight: 800, padding: '1px 0' }}>{w.length}×</span></>}
                 </button>
+                </div>
               );
             })}
           </React.Fragment>
         ))}
       </div>
       <div style={{ color: T.muted, fontSize: 11, marginTop: 6 }}>
-        <b style={{ color: '#C79BFF', textShadow: '0 0 6px #B26BFF' }}>glowing purple initials = your boxes</b> (everyone else’s are plain black) · <span style={{ color: T.cream }}>▢</span> square that has won at least one minute (badge = how many) · <span style={{ color: T.green }}>■</span> ✨ a winning square that's yours {gs?.state === 'in' && <><span style={{ color: T.blue }}>■</span> leading right now (not final)</>} · tap a square to see who has it
+        <b style={{ color: '#C79BFF', textShadow: '0 0 6px #B26BFF' }}>glowing purple initials = your boxes</b> (everyone else’s are plain black) · <span style={{ color: T.cream }}>▢</span> square that has won at least one minute (badge = how many) · <span style={{ color: T.green }}>■</span> ✨ a winning square that's yours {gs?.state === 'in' && <>🔥 flaming box = on the clock right now (not final)</>} · tap a square to see who has it
       </div>
 
       {/* minute-by-minute payouts for this game */}
@@ -417,14 +479,6 @@ function GamePanel({ state, games, game, me, onCell, adminAssign }) {
           </div>
           <span style={{ color: T.muted, fontSize: 12 }}>{settled.length} of {B.MINUTES} minutes decided · {B.money(settled.length * perMin)} paid out so far</span>
         </div>
-        {Object.keys(tally).length > 0 && (
-          <div style={{ borderTop: `1px solid ${T.line}`, padding: '6px 0' }}>
-            <div style={{ color: T.muted, fontSize: 12, marginBottom: 2 }}>Winners so far in this game</div>
-            {Object.entries(tally).sort((x, y) => y[1] - x[1]).map(([id, n]) => (
-              <div key={id} className="flex justify-between"><span>{nameOf(id)}</span><span><span style={{ color: T.muted }}>{n} minute{n === 1 ? '' : 's'} · </span><b style={{ color: T.gold }}>{B.money(n * perMin)}</b></span></div>
-            ))}
-          </div>
-        )}
         {settled.length > 0 && (
           <div style={{ borderTop: `1px solid ${T.line}`, padding: '6px 0' }}>
             <div className="flex items-center justify-between" style={{ marginBottom: 2 }}>
@@ -438,6 +492,14 @@ function GamePanel({ state, games, game, me, onCell, adminAssign }) {
                   : s.ownerId ? <b style={{ color: T.gold }}>{nameOf(s.ownerId)}</b> : <span style={{ color: T.muted }}>empty box</span>}</span>
               </div>
             ))}
+          </div>
+        )}
+        {bagIds.length > 0 && (
+          <div style={{ borderTop: `1px solid ${T.line}`, padding: '10px 0 4px' }}>
+            <div style={{ fontFamily: "'Bungee', Impact, sans-serif", color: T.gold, fontSize: 14, marginBottom: 6, textAlign: 'center' }}>💰 Money bags — what everyone has won in this game</div>
+            <div className="flex flex-wrap justify-center" style={{ gap: '6px 8px' }}>
+              {bagIds.map(id => <MoneyBag key={id} name={nameOf(id)} amount={(tally[id] || 0) * perMin} minutes={tally[id] || 0} onClock={id === liveOwner} />)}
+            </div>
           </div>
         )}
         {settled.length === 0 && <div style={{ borderTop: `1px solid ${T.line}`, padding: '6px 0', color: T.muted }}>No minutes decided yet — the first one pays out when the clock hits 14:00 in the 1st quarter.</div>}

@@ -197,6 +197,7 @@ export default function Boxes({ beta = false }) {
 
 // ---- decoration (purely visual): football-field stripes + a bouncing football; the Lights/Snow pieces from the Christmas version are gone ----
 const THEME_CSS = `
+@import url('https://fonts.googleapis.com/css2?family=Bungee&family=Lilita+One&display=swap');
 @keyframes xm-fall { 0% { transform: translateY(-5vh) translateX(0); opacity: 0; } 10% { opacity: .9; } 100% { transform: translateY(105vh) translateX(var(--dx)); opacity: .2; } }
 @keyframes xm-twinkle { 0%,100% { opacity: 1; filter: brightness(1.25); } 50% { opacity: .45; filter: brightness(.8); } }
 @keyframes xm-clashL { 0%,55%,100% { transform: translateX(-14px) rotate(-3deg); } 70% { transform: translateX(8px) rotate(4deg); } 80% { transform: translateX(-4px) rotate(-1deg); } }
@@ -222,7 +223,7 @@ function Helmet({ color, dark, label, flip, size = 84 }) {
         <path d="M88 44 L106 47 L106 66 L90 70 M90 54 L106 56 M89 62 L105 63" fill="none" stroke="#D9D9D9" strokeWidth="3.2" strokeLinecap="round" strokeLinejoin="round" />
         <path d="M30 72 L36 80 L62 80 L68 72" fill="#222" stroke="#0a0f0c" strokeWidth="2" />
       </g>
-      <text x={flip ? 62 : 48} y="42" textAnchor="middle" fontFamily="Impact, Haettenschweiler, 'Arial Narrow Bold', sans-serif" fontSize="20" letterSpacing="1" fill="#FFFFFF" stroke="#0a0f0c" strokeWidth="1" paintOrder="stroke">{label}</text>
+      <text x={flip ? 62 : 48} y="42" textAnchor="middle" fontFamily="'Bungee', Impact, sans-serif" fontSize="15" letterSpacing="0.5" fill="#FFFFFF" stroke="#0a0f0c" strokeWidth="1" paintOrder="stroke">{label}</text>
     </svg>
   );
 }
@@ -250,7 +251,7 @@ function Shell({ children, right, beta, kicker, subtitle }) {
         <div className="max-w-3xl mx-auto px-4 py-6 flex items-start justify-between gap-3" style={{ position: 'relative' }}>
           <div>
             <div style={{ color: T.muted, fontSize: 12, letterSpacing: 2, textTransform: 'uppercase' }}>{kicker || '🏈 Sun Jan 31 · two championship games · one entry'}</div>
-            <h1 style={{ fontFamily: 'Impact, Haettenschweiler, "Arial Narrow Bold", sans-serif', fontSize: 'clamp(34px, 9vw, 56px)', letterSpacing: 2, color: T.gold, lineHeight: 1.05, textTransform: 'uppercase', marginTop: 4 }}>Boxes of Beef<br /><span style={{ color: T.red, textShadow: '0 0 1px #000' }}>Championship Week</span></h1>
+            <h1 style={{ fontFamily: "'Bungee', 'Lilita One', Impact, Haettenschweiler, sans-serif", fontSize: 'clamp(25px, 7.2vw, 46px)', letterSpacing: 1, color: T.gold, lineHeight: 1.05, textTransform: 'uppercase', marginTop: 4 }}>Boxes of Beef<br /><span style={{ color: T.red, textShadow: '0 0 1px #000' }}>Championship Week</span></h1>
             <div style={{ color: T.cream, marginTop: 8, fontSize: 14, opacity: 0.9 }}>{subtitle || 'AFC Championship · NFC Championship'}</div>
             <div style={{ color: T.gold, marginTop: 6, fontSize: 13, fontWeight: 800 }}>🥩 A Grade A Beef Pools special · $30 a box covers both games</div>
           </div>

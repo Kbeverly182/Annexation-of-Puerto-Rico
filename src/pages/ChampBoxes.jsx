@@ -343,8 +343,10 @@ function GamePanel({ state, games, game, me, onCell, adminAssign }) {
   const gs = games[game.id];
   const settled = useMemo(() => B.settleGame(state, gs, game.id), [state, gs, game.id]);
   const live = B.liveSquare(state, gs, game.id);
-  const amts = B.payoutAmounts(state);
-  const winMap = {}; settled.forEach(p => { if (p.square != null) (winMap[p.square] = winMap[p.square] || []).push(p.short); });
+  const perMin = B.minuteAmount(state);
+  const [showAll, setShowAll] = useState(false);
+  const winMap = {}; settled.forEach(p => { if (p.square != null) (winMap[p.square] = winMap[p.square] || []).push(p.label); });
+  const tally = {}; settled.forEach(p => { if (p.ownerId) tally[p.ownerId] = (tally[p.ownerId] || 0) + 1; });
   const nameOf = (id) => state.entries.find(e => e.id === id)?.name;
   const ax = B.axesFor(state.axes, game.id);
   const line = (side) => { const l = gs?.[side]?.lines || []; return [0, 1, 2, 3].map(i => (l[i] == null ? '–' : l[i])).concat(l.length > 4 ? [l.slice(4).reduce((s, x) => s + x, 0)] : []); };
@@ -391,7 +393,7 @@ function GamePanel({ state, games, game, me, onCell, adminAssign }) {
                       <span className="xm-sp" style={{ position: 'absolute', top: 0, left: 1, fontSize: 9, color: '#CFFFE0', animation: 'xm-spark 1.4s ease-in-out infinite' }}>✦</span>
                       <span className="xm-sp" style={{ position: 'absolute', top: 2, right: 1, fontSize: 8, color: '#fff', animation: 'xm-spark 1.4s ease-in-out .5s infinite' }}>✦</span>
                       <span className="xm-sp" style={{ position: 'absolute', top: '40%', left: '45%', fontSize: 7, color: '#CFFFE0', animation: 'xm-spark 1.4s ease-in-out .9s infinite' }}>✦</span></>}
-                    <span style={{ position: 'absolute', left: 0, right: 0, bottom: 0, background: myWin ? T.green : '#3A4A41', color: myWin ? '#06210F' : T.cream, fontSize: 7, fontWeight: 800, padding: '1px 0' }}>{w.join('/')}</span></>}
+                    <span style={{ position: 'absolute', left: 0, right: 0, bottom: 0, background: myWin ? T.green : '#3A4A41', color: myWin ? '#06210F' : T.cream, fontSize: 7, fontWeight: 800, padding: '1px 0' }}>{w.length}×</span></>}
                 </button>
               );
             })}
@@ -399,31 +401,45 @@ function GamePanel({ state, games, game, me, onCell, adminAssign }) {
         ))}
       </div>
       <div style={{ color: T.muted, fontSize: 11, marginTop: 6 }}>
-        <b style={{ color: '#C79BFF', textShadow: '0 0 6px #B26BFF' }}>glowing purple initials = your boxes</b> (everyone else’s are plain black) · <span style={{ color: T.cream }}>▢</span> winning square (badge = which payout) · <span style={{ color: T.green }}>■</span> ✨ a winning square that's yours {gs?.state === 'in' && <><span style={{ color: T.blue }}>■</span> leading right now (not final)</>} · tap a square to see who has it
+        <b style={{ color: '#C79BFF', textShadow: '0 0 6px #B26BFF' }}>glowing purple initials = your boxes</b> (everyone else’s are plain black) · <span style={{ color: T.cream }}>▢</span> square that has won at least one minute (badge = how many) · <span style={{ color: T.green }}>■</span> ✨ a winning square that's yours {gs?.state === 'in' && <><span style={{ color: T.blue }}>■</span> leading right now (not final)</>} · tap a square to see who has it
       </div>
 
-      {/* payouts for this game */}
+      {/* minute-by-minute payouts for this game */}
       <div className="mt-3" style={{ fontSize: 13 }}>
-        {B.PAYOUTS.map((p, k) => {
-          const s = settled[k];
-          return (
-            <div key={p.key} className="flex items-center justify-between gap-2" style={{ borderTop: `1px solid ${T.line}`, padding: '6px 0' }}>
-              <div><b>{p.label}</b> <span style={{ color: T.muted, fontSize: 12 }}>{B.money(amts[k])}</span></div>
-              <div style={{ textAlign: 'right' }}>
-                {s ? (s.square == null ? <span style={{ color: T.muted }}>{s.away}–{s.home} · numbers not revealed yet</span>
-                  : s.ownerId ? <span><span style={{ color: T.muted }}>{game.away} {s.away} – {game.home} {s.home} → </span><b style={{ color: T.gold }}>{nameOf(s.ownerId)}</b></span>
-                    : <span style={{ color: T.muted }}>{s.away}–{s.home} · empty square (the organizer decides)</span>) : <span style={{ color: T.muted }}>not decided yet</span>}
-              </div>
+        <div style={{ borderTop: `1px solid ${T.line}`, padding: '6px 0' }}>
+          <b>{B.money(perMin)} per minute</b> <span style={{ color: T.muted, fontSize: 12 }}>· {settled.length} of {B.MINUTES} minutes decided · {B.money(settled.length * perMin)} paid out so far</span>
+        </div>
+        {Object.keys(tally).length > 0 && (
+          <div style={{ borderTop: `1px solid ${T.line}`, padding: '6px 0' }}>
+            <div style={{ color: T.muted, fontSize: 12, marginBottom: 2 }}>Winners so far in this game</div>
+            {Object.entries(tally).sort((x, y) => y[1] - x[1]).map(([id, n]) => (
+              <div key={id} className="flex justify-between"><span>{nameOf(id)}</span><span><span style={{ color: T.muted }}>{n} minute{n === 1 ? '' : 's'} · </span><b style={{ color: T.gold }}>{B.money(n * perMin)}</b></span></div>
+            ))}
+          </div>
+        )}
+        {settled.length > 0 && (
+          <div style={{ borderTop: `1px solid ${T.line}`, padding: '6px 0' }}>
+            <div className="flex items-center justify-between" style={{ marginBottom: 2 }}>
+              <span style={{ color: T.muted, fontSize: 12 }}>{showAll ? 'Every minute so far (newest first)' : 'Latest minutes'}</span>
+              {settled.length > 6 && <button onClick={() => setShowAll(v => !v)} style={{ color: T.gold, fontSize: 12, fontWeight: 800 }}>{showAll ? 'Show fewer' : `Show all ${settled.length}`}</button>}
             </div>
-          );
-        })}
+            {[...settled].reverse().slice(0, showAll ? 60 : 6).map(s => (
+              <div key={s.idx} className="flex items-center justify-between gap-2" style={{ padding: '2px 0', fontSize: 12.5 }}>
+                <span style={{ color: T.muted, whiteSpace: 'nowrap' }}>{s.label} · {game.away} {s.away}–{game.home} {s.home}</span>
+                <span style={{ textAlign: 'right' }}>{s.square == null ? <span style={{ color: T.muted }}>numbers not revealed yet</span>
+                  : s.ownerId ? <b style={{ color: T.gold }}>{nameOf(s.ownerId)}</b> : <span style={{ color: T.muted }}>empty box</span>}</span>
+              </div>
+            ))}
+          </div>
+        )}
+        {settled.length === 0 && <div style={{ borderTop: `1px solid ${T.line}`, padding: '6px 0', color: T.muted }}>No minutes decided yet — the first one pays out when the clock hits 14:00 in the 1st quarter.</div>}
       </div>
     </Panel>
   );
 }
 
 function Money({ state, games }) {
-  const pot = B.pots(state); const c = state.config; const amts = B.payoutAmounts(state);
+  const pot = B.pots(state); const c = state.config; const perMin = B.minuteAmount(state);
   const win = B.winnings(state, games);
   const top = Object.entries(win).sort((a, b) => b[1] - a[1]);
   return (
@@ -437,13 +453,9 @@ function Money({ state, games }) {
           </tbody>
         </table>
       </Panel>
-      <Panel title="Each game's pot" sub={`${B.money(pot.perGame)} per game after the ${B.money(pot.fee)} site fee, paid out four ways`}>
-        {B.PAYOUTS.map((p, k) => (
-          <div key={p.key} className="flex justify-between" style={{ borderTop: k ? `1px solid ${T.line}` : 'none', padding: '6px 0', fontSize: 14 }}>
-            <span>{p.label} <span style={{ color: T.muted, fontSize: 12 }}>({c.payoutPct[k]}%)</span></span><b>{B.money(amts[k])}</b>
-          </div>
-        ))}
-        <div style={{ color: T.muted, fontSize: 12, marginTop: 6 }}>Two games × four payouts = 8 winning squares. The same person can win more than once.</div>
+      <Panel title="Each game's pot" sub={`${B.money(pot.perGame)} per game after the ${B.money(pot.fee)} site fee — split into 60 one-minute prizes`}>
+        <div className="flex justify-between" style={{ padding: '6px 0', fontSize: 14 }}><span>Every game minute pays</span><b>{B.money(perMin)}</b></div>
+        <div style={{ color: T.muted, fontSize: 12, marginTop: 4 }}>{B.money(pot.perGame)} ÷ 60 minutes. Two games × 60 minutes = 120 winning squares, and the same box can win minute after minute while the score doesn’t change. The pot (and so each minute) grows as people pick more boxes.</div>
       </Panel>
       <Panel title="Winnings so far">
         {top.length === 0 ? <div style={{ color: T.muted, fontSize: 14 }}>Nobody has won anything yet.</div> : top.map(([id, v]) => (
@@ -471,7 +483,7 @@ function Entries({ state, games, me }) {
 }
 
 function Rules({ state }) {
-  const c = state.config; const pct = c.payoutPct;
+  const c = state.config;
   const Item = ({ h, children }) => <div style={{ marginBottom: 10 }}><div style={{ color: T.gold, fontWeight: 800 }}>{h}</div><div style={{ fontSize: 14, color: T.cream }}>{children}</div></div>;
   return (
     <Panel title="How it works">
@@ -479,10 +491,11 @@ function Rules({ state }) {
       <Item h={`${B.money(c.entryFee)} per box, both games`}>Each box costs {B.money(c.entryFee)}, and one box is in both championship games — {c.games.some(g => g.tbd) ? 'the AFC and NFC Championship games on Sunday, January 31 (the matchups are set once the divisional round finishes)' : c.games.map(g => `${g.label} (${g.when})`).join(' and ')}. {B.money(c.perGamePerEntry)} per game goes into each game’s pot, less a {B.money(c.siteFeePerGame)} per-game site fee. One box is {B.money(c.entryFee)}, two boxes are {B.money(c.entryFee * 2)}, three are {B.money(c.entryFee * 3)}, and so on.</Item>
       <Item h="Your boxes">Pick as many boxes as you like on the 10×10 grid. You hold the same boxes in both games. Until picking closes you can give a box back and take a different one — what you owe is always {B.money(c.entryFee)} × the boxes you hold.</Item>
       <Item h="The numbers">The 0–9 numbers stay hidden while people pick. When picking closes, the commissioner locks the grid and the digits are drawn at random for the columns and the rows — a separate draw for each game, so every game has its own numbers — then revealed to everyone before the first kickoff. After that nobody can change anything. The home team is across the top and the away team is down the side.</Item>
-      <Item h="Winning">Take the last digit of each team's score at the end of the 1st quarter, halftime, the 3rd quarter and the final. Where that row and column meet is the winning square. Four winners per game: {B.PAYOUTS.map((p, k) => `${p.label} ${pct[k]}%`).join(' · ')}. The final score includes overtime.</Item>
-      <Item h="The pot">Each game takes in {B.money(c.perGamePerEntry)} × the number of boxes taken, and {B.money(c.siteFeePerGame)} per game comes off the top as the site fee. The rest is the prize pot, paid out by the percentages above. For example, 40 boxes = {B.money(40 * c.perGamePerEntry)} in, {B.money(40 * c.perGamePerEntry - c.siteFeePerGame)} to winners per game; all 100 boxes = {B.money(100 * c.perGamePerEntry)} in, {B.money(100 * c.perGamePerEntry - c.siteFeePerGame)} to winners per game.</Item>
-      <Item h="Empty boxes">Boxes nobody takes aren't in the pot. If an empty box wins a quarter, the organizer decides what happens to that prize.</Item>
-      <Item h="Scores">Scores update on their own during the games. If ESPN is ever wrong the commissioner can correct it.</Item>
+      <Item h="Winning — a prize every minute">Each game is split into 60 one-minute prizes: the clock marks 14:00, 13:00, 12:00 … all the way down to 0:00 in each of the 4 quarters. At each mark, take the last digit of each team’s score at that moment — where that row and column meet is the winning box for that minute. (Example: the score is 14–7 at the 11:00 mark → the 4 and 7 box wins that minute.)</Item>
+      <Item h="Winning several minutes in a row">The score often stays the same for several minutes, so one box can win a bunch of minutes in a row. Overtime doesn’t count — the 60 regulation minutes get the whole pot.</Item>
+      <Item h="The pot">Each game takes in {B.money(c.perGamePerEntry)} × the number of boxes taken, and {B.money(c.siteFeePerGame)} per game comes off the top as the site fee. The rest is split evenly across the 60 minutes. For example, all 100 boxes = {B.money(100 * c.perGamePerEntry)} in, {B.money(100 * c.perGamePerEntry - c.siteFeePerGame)} to winners per game, which is {B.money((100 * c.perGamePerEntry - c.siteFeePerGame) / 60)} every minute. With 40 boxes it’s {B.money((40 * c.perGamePerEntry - c.siteFeePerGame) / 60)} a minute.</Item>
+      <Item h="Empty boxes">Boxes nobody takes aren't in the pot. If an empty box wins a minute, the organizer decides what happens to that prize.</Item>
+      <Item h="Scores">Scores and the minute-by-minute results update on their own during the games, from ESPN’s play-by-play. If a score is ever wrong at a particular minute, the commissioner can correct it.</Item>
     </Panel>
   );
 }
@@ -544,8 +557,7 @@ function AdminPanel({ state, games, adminHash, run, busy, assignTo, setAssignTo,
   const [gdate, setGdate] = useState(tomorrow());
   const [cdate, setCdate] = useState('20270131');
   const [payInfo, setPayInfo] = useState(c.payInfo || '');
-  const [pct, setPct] = useState(c.payoutPct.map(String));
-  const [fee, setFee] = useState(String(c.siteFeePerGame ?? 25));
+  const [fee, setFee] = useState(String(c.siteFeePerGame ?? 30));
   const [nm, setNm] = useState('');
   const [emails, setEmails] = useState({});
   useEffect(() => { api({ action: 'adminEntries', adminHash }, pool).then(r => setEmails(Object.fromEntries((r.entries || []).map(x => [x.id, x.email])))).catch(() => {}); }, [state.entries.length, adminHash]); // eslint-disable-line
@@ -590,10 +602,8 @@ function AdminPanel({ state, games, adminHash, run, busy, assignTo, setAssignTo,
 
       <Panel title="Settings">
         <label style={{ fontSize: 12, color: T.muted }}>Site fee per game, taken off the top of each game’s pot ($)<input value={fee} onChange={e => setFee(e.target.value)} inputMode="decimal" style={{ ...inputStyle, width: 90 }} /></label>
-        <div style={{ fontSize: 12, color: T.muted, margin: '8px 0 2px' }}>Payout % (Q1 · Half · Q3 · Final — must add to 100)</div>
-        <div className="flex gap-2">{pct.map((v, i) => <input key={i} value={v} onChange={e => setPct(p => p.map((x, j) => (j === i ? e.target.value : x)))} inputMode="decimal" style={{ ...inputStyle, width: 70 }} />)}</div>
         <label style={{ fontSize: 12, color: T.muted, display: 'block', marginTop: 8 }}>Payment instructions (shown to people who haven’t paid yet)<textarea value={payInfo} onChange={e => setPayInfo(e.target.value)} rows={2} style={{ ...inputStyle, resize: 'vertical' }} /></label>
-        <div className="mt-2"><Btn small disabled={busy} onClick={() => act('adminConfig', { patch: { siteFeePerGame: fee, payoutPct: pct, payInfo } }, 'Settings saved.')}>Save settings</Btn></div>
+        <div className="mt-2"><Btn small disabled={busy} onClick={() => act('adminConfig', { patch: { siteFeePerGame: fee, payInfo } }, 'Settings saved.')}>Save settings</Btn></div>
       </Panel>
 
       <Panel title="Entries" sub={`Collected ${B.money(state.entries.reduce((t, e) => t + B.paidBy(e), 0))} of ${B.money(B.pots(state).total)} owed. Mark who has paid; “Give squares” lets you tap the grid above to hand squares to someone.`}>
@@ -627,6 +637,32 @@ function AdminPanel({ state, games, adminHash, run, busy, assignTo, setAssignTo,
   );
 }
 
+// Correct the score at ONE minute mark (the page normally fills these in from ESPN's play-by-play).
+function MarkFix({ game, gs, act, busy }) {
+  const [per, setPer] = useState('1');
+  const [min, setMin] = useState('14');
+  const [a, setA] = useState('');
+  const [h, setH] = useState('');
+  const cur = B.marksFor(gs)[B.markIndex(Number(per), Number(min))];
+  const fixed = gs?.fix && gs.fix[B.markIndex(Number(per), Number(min))];
+  return (
+    <div style={{ borderTop: `1px dashed ${T.line}`, paddingTop: 8 }}>
+      <div style={{ color: T.muted, fontSize: 12, marginBottom: 4 }}>Fix one minute: pick the quarter and the clock minute, then type the real score at that moment.</div>
+      <div className="flex items-center gap-1 flex-wrap">
+        <select value={per} onChange={e => setPer(e.target.value)} style={{ ...inputStyle, width: 'auto' }}>{[1, 2, 3, 4].map(q => <option key={q} value={q}>Q{q}</option>)}</select>
+        <select value={min} onChange={e => setMin(e.target.value)} style={{ ...inputStyle, width: 'auto' }}>{Array.from({ length: 15 }, (_, i) => 14 - i).map(m => <option key={m} value={m}>{m}:00</option>)}</select>
+        <input value={a} onChange={e => setA(e.target.value)} placeholder={game.away} inputMode="numeric" style={{ ...inputStyle, width: 56 }} />
+        <input value={h} onChange={e => setH(e.target.value)} placeholder={game.home} inputMode="numeric" style={{ ...inputStyle, width: 56 }} />
+      </div>
+      <div style={{ color: T.muted, fontSize: 12, margin: '4px 0' }}>Currently: {cur ? `${game.away} ${cur[0]} – ${game.home} ${cur[1]}${fixed ? ' (your correction)' : ''}` : 'not decided yet'}</div>
+      <div className="flex gap-2">
+        <Btn small disabled={busy || a === '' || h === ''} onClick={() => act('adminSetMark', { gameId: game.id, period: per, minute: min, away: a, home: h }, 'Minute corrected.')}>Set this minute</Btn>
+        {fixed && <Btn small kind="ghost" disabled={busy} onClick={() => act('adminSetMark', { gameId: game.id, period: per, minute: min, clear: true }, 'Correction removed.')}>Remove my correction</Btn>}
+      </div>
+    </div>
+  );
+}
+
 function ScoreFix({ game, gs, act, busy }) {
   const [open, setOpen] = useState(false);
   const mk = (side) => Array.from({ length: 5 }, (_, i) => (gs?.[side]?.lines?.[i] ?? ''));
@@ -648,6 +684,7 @@ function ScoreFix({ game, gs, act, busy }) {
             <select value={st} onChange={e => setSt(e.target.value)} style={{ ...inputStyle, width: 'auto' }}><option value="pre">Not started</option><option value="in">In progress</option><option value="post">Final</option></select>
             {st === 'in' && <label style={{ fontSize: 12, color: T.muted }}>Quarter <input value={period} onChange={e => setPeriod(e.target.value)} inputMode="numeric" style={{ ...inputStyle, width: 50, display: 'inline-block' }} /></label>}
           </div>
+          <MarkFix game={game} gs={gs} act={act} busy={busy} />
           <div className="flex gap-2">
             <Btn small disabled={busy} onClick={() => act('adminSetScore', { gameId: game.id, state: st, period, away: nums(away), home: nums(home) }, 'Score saved (manual — ESPN will no longer overwrite it).')}>Save score</Btn>
             {gs?.manual && <Btn small kind="ghost" disabled={busy} onClick={() => act('adminSetScore', { gameId: game.id, clear: true }, 'Back to automatic scores.')}>Back to automatic</Btn>}

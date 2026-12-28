@@ -19,7 +19,7 @@ const bad = (msg, status = 400) => { throw new HttpError(status, msg); };
 
 // Two separate pools share this code: the real one ('live') and a practice one ('beta', /#/boxes-of-beef/beta) with its own data.
 const poolOf = (v) => (v === 'beta' ? 'beta' : 'live');
-const keys = (pool) => { const P = pool === 'beta' ? `${B.POOL_KEY}beta` : B.POOL_KEY; return { state: `boxes:${P}:state`, games: `boxes:${P}:games`, rev: `boxes:${P}:rev`, lock: `boxes:${P}:lock`, syncAt: `boxes:${P}:syncAt`, syncLock: `boxes:${P}:syncLock`, snaps: `boxes:${P}:snaps`, snap: (id) => `boxes:${P}:snap:${id}` }; };
+const keys = (pool) => { const P = pool === 'beta' ? `${B.POOL_KEY}beta` : B.POOL_KEY; return { state: `boxes:${P}:state`, games: `boxes:${P}:games`, rev: `boxes:${P}:rev`, lock: `boxes:${P}:lock`, syncAt: `boxes:${P}:syncAt`, syncLock: `boxes:${P}:syncLock`, fix: `boxes:${P}:fix`, snaps: `boxes:${P}:snaps`, snap: (id) => `boxes:${P}:snap:${id}` }; };
 const ADMIN_KEY = 'admin-config'; // the site-wide admin PIN hash, shared with the other pools
 const bump = (K) => kv.set(K.rev, Date.now().toString(36));
 const hashPin = (id, pin) => crypto.createHash('sha256').update(`boxes:${id}:${pin}`).digest('hex');
@@ -42,6 +42,7 @@ async function loadState(pool) {
   const base = B.initialState(pool);
   s.config = { ...base.config, ...(s.config || {}), games: (s.config?.games && s.config.games.length) ? s.config.games : base.config.games };
   if (!s.config.capV) { s.config.squaresPerEntry = 0; s.config.capV = 1; } // squares per entry is unlimited
+  if (!s.config.feeV) { s.config.siteFeePerGame = 30; s.config.feeV = 1; } // site fee became $30 per game (a stored $25 from the first draft is replaced once)
   s.entries = s.entries || [];
   if (!s.config.boxPayV) { // payment became per box: anyone previously marked paid is treated as paid for the boxes they hold now
     s.config.boxPayV = 1;
@@ -75,6 +76,44 @@ async function getBoard(date) {
   const r = await fetch(`https://site.api.espn.com/apis/site/v2/sports/football/nfl/scoreboard?limit=100&dates=${date}`, { headers: HEADERS });
   if (!r.ok) throw new Error(`ESPN ${r.status}`);
   return r.json();
+}
+
+// ESPN's play-by-play -> the score at each of the 60 game-minute marks (Q1 14:00 ... Q4 0:00). A mark is only filled in once the
+// game clock has actually reached it. Score at a mark = the score after the last play that started at or before it.
+const clockSec = (c) => { const m = String(c || '').match(/^(\d+):(\d{2})/); return m ? Number(m[1]) * 60 + Number(m[2]) : null; };
+async function getPlays(eventId) {
+  const r = await fetch(`https://site.api.espn.com/apis/site/v2/sports/football/nfl/summary?event=${eventId}`, { headers: HEADERS });
+  if (!r.ok) throw new Error(`ESPN summary ${r.status}`);
+  const j = await r.json();
+  let raw = Array.isArray(j.plays) ? j.plays : [];
+  if (!raw.length && j.drives) raw = [...(j.drives.previous || []).flatMap(d => d.plays || []), ...(j.drives.current?.plays || [])];
+  return raw.map(p => ({ period: Number(p.period?.number ?? p.period) || 0, sec: clockSec(p.clock?.displayValue ?? p.clock), away: Number(p.awayScore), home: Number(p.homeScore) }))
+    .filter(p => p.period >= 1 && p.sec != null && Number.isFinite(p.away) && Number.isFinite(p.home));
+}
+export function marksFromPlays(plays, rec) {
+  const marks = Array(B.MINUTES).fill(null);
+  const curSec = clockSec(rec.clock);
+  for (let idx = 0; idx < B.MINUTES; idx++) {
+    const per = B.markPeriod(idx), T = B.markMinute(idx) * 60;
+    const reached = rec.state === 'post' || (rec.state === 'in' && (per < rec.period || (per === rec.period && curSec != null && curSec <= T)));
+    if (!reached) continue;
+    let best = null, bestKey = -1;
+    for (const p of plays) {
+      if (p.period > per || (p.period === per && p.sec < T)) continue;
+      const key = p.period * 10000 + (900 - p.sec);
+      if (key >= bestKey) { best = p; bestKey = key; }
+    }
+    marks[idx] = best ? [best.away, best.home] : [0, 0];
+  }
+  // end-of-quarter marks can always be rebuilt from ESPN's quarter-by-quarter line score
+  const la = rec.away?.lines || [], lh = rec.home?.lines || [];
+  for (let per = 1; per <= 4; per++) {
+    const idx = B.markIndex(per, 0);
+    if (marks[idx] || la.length < per || lh.length < per) continue;
+    const reached = rec.state === 'post' || (rec.state === 'in' && per < rec.period) ;
+    if (reached) marks[idx] = [la.slice(0, per).reduce((x, y) => x + y, 0), lh.slice(0, per).reduce((x, y) => x + y, 0)];
+  }
+  return marks;
 }
 
 export async function syncScores(state, K, force = false) {
@@ -115,6 +154,14 @@ export async function syncScores(state, K, force = false) {
         state: st.type?.state || 'pre', status: st.type?.name || '', period: st.period || 0, clock: st.displayClock || '',
         away: side('away'), home: side('home'), updatedAt: now,
       };
+      rec.eventId = ev.id;
+      const prev = games[g.id];
+      if (rec.state === 'pre') rec.marks = [];
+      else if (prev?.state === 'post' && rec.state === 'post' && (prev.marks || []).filter(Boolean).length === B.MINUTES) rec.marks = prev.marks;
+      else {
+        try { rec.marks = marksFromPlays(await getPlays(ev.id), rec); }
+        catch (e) { console.error('[api/champ plays]', e && (e.message || e)); rec.marks = prev?.marks || marksFromPlays([], rec); }
+      }
       const before = JSON.stringify({ ...games[g.id], updatedAt: 0 });
       if (before !== JSON.stringify({ ...rec, updatedAt: 0 })) changed = true;
       games[g.id] = rec;
@@ -145,6 +192,9 @@ function eventsToGames(json) {
     return { id: `${away}-${home}`.toLowerCase(), away, home, awayName, homeName, kickoff: ev.date, label: tag ? `${tag}: ${matchup}` : matchup, short: `${conf ? conf + ' · ' : ''}${away} @ ${home}`, when };
   }).filter(Boolean);
 }
+
+// commissioner corrections to individual minute marks ride along on each game record
+const withFix = (games, fix) => { const out = { ...(games || {}) }; for (const [gid, f] of Object.entries(fix || {})) { if (out[gid] && Object.keys(f || {}).length) out[gid] = { ...out[gid], fix: f }; else if (Object.keys(f || {}).length) out[gid] = { state: 'pre', away: { score: 0, lines: [] }, home: { score: 0, lines: [] }, marks: [], fix: f }; } return out; };
 
 // ---------- actions ----------
 const actions = {
@@ -200,11 +250,6 @@ const actions = {
     if (p.joinOpen != null) c.joinOpen = !!p.joinOpen;
     if (p.payInfo != null) c.payInfo = String(p.payInfo).trim().slice(0, 300);
     if (p.siteFeePerGame != null) { const f = Number(p.siteFeePerGame); if (!(f >= 0 && f <= 1000)) bad('Site fee per game: $0 to $1000.'); c.siteFeePerGame = f; }
-    if (p.payoutPct != null) {
-      const a = (p.payoutPct || []).map(Number);
-      if (a.length !== 4 || a.some(x => !(x >= 0)) || Math.abs(a.reduce((s, x) => s + x, 0) - 100) > 0.001) bad('The four payout percentages must add up to 100.');
-      c.payoutPct = a;
-    }
     return { state, data: { ok: true } };
   },
   async adminAddEntry({ state, body }) {
@@ -292,7 +337,7 @@ const actions = {
     if (!evs.length) bad('ESPN has no games listed for that date yet. The matchups are set once the divisional round (Jan 23–24) is over — try again then.');
     if (evs.length !== 2 && !body.force) bad(`ESPN lists ${evs.length} games on that date, not 2. Check the date, or press “Load anyway” if that’s right.`);
     state.config.games = evs;
-    await kv.set(K.games, {});
+    await kv.set(K.games, {}); await kv.set(K.fix, {});
     return { state, data: { ok: true, games: evs.map(g => g.label) } };
   },
   // ----- beta pool only: practice games -----
@@ -313,7 +358,7 @@ const actions = {
     const picks = evs.slice(0, 2).sort((x, y) => Date.parse(x.kickoff) - Date.parse(y.kickoff));
     state.config.games = picks;
     state.axes = null; state.config.locked = false; state.config.revealed = false;
-    await kv.set(K.games, {});
+    await kv.set(K.games, {}); await kv.set(K.fix, {});
     return { state, data: { ok: true, games: picks.map(g => g.label) } };
   },
   // Wipe the practice pool's entries, squares and numbers (keeps its games) so you can run another practice round.
@@ -321,7 +366,7 @@ const actions = {
     await requireAdmin(body);
     if (pool !== 'beta') bad('Only the beta pool can be reset.');
     state.entries = []; state.squares = Array(100).fill(null); state.axes = null; state.config.locked = false; state.config.revealed = false; state.config.joinOpen = true;
-    await kv.set(K.games, {});
+    await kv.set(K.games, {}); await kv.set(K.fix, {});
     return { state, data: { ok: true } };
   },
   async adminListBackups({ body, K }) {
@@ -381,6 +426,16 @@ async function ensureDrawn(state, pool) {
   });
 }
 
+// end-of-quarter marks from quarter-by-quarter points (used when the commissioner types the score in by hand)
+function lineMarks(la, lh, st, period) {
+  const marks = Array(B.MINUTES).fill(null);
+  for (let per = 1; per <= 4; per++) {
+    if (la.length < per || lh.length < per) continue;
+    if (st === 'post' || (st === 'in' && per < period)) marks[B.markIndex(per, 0)] = [la.slice(0, per).reduce((x, y) => x + y, 0), lh.slice(0, per).reduce((x, y) => x + y, 0)];
+  }
+  return marks;
+}
+
 // score override, if ESPN misbehaves: body { gameId, state:'pre'|'in'|'post', period, away:[q1..q5], home:[q1..q5] }  (blank/undefined = not played)
 async function adminSetScore(body, pool) {
   await requireAdmin(body);
@@ -391,8 +446,30 @@ async function adminSetScore(body, pool) {
   if (body.clear) { delete games[g.id]; await kv.set(K.games, games); await bump(K); return { ok: true }; }
   const side = (arr) => { const lines = (arr || []).map(Number).filter(n => Number.isFinite(n) && n >= 0).slice(0, 8); return { lines, score: lines.reduce((s, x) => s + x, 0) }; };
   const st = ['pre', 'in', 'post'].includes(body.state) ? body.state : 'in';
-  games[g.id] = { state: st, status: '', period: Math.max(0, Math.min(8, Math.floor(Number(body.period) || 0))), clock: '', away: side(body.away), home: side(body.home), manual: true, updatedAt: Date.now() };
+  games[g.id] = { state: st, status: '', period: Math.max(0, Math.min(8, Math.floor(Number(body.period) || 0))), clock: '', away: side(body.away), home: side(body.home), manual: true, marks: lineMarks(side(body.away).lines, side(body.home).lines, st, Math.max(0, Math.min(8, Math.floor(Number(body.period) || 0)))), updatedAt: Date.now() };
   await kv.set(K.games, games); await bump(K);
+  return { ok: true };
+}
+
+// correct (or remove the correction of) one minute mark: body { gameId, period:1-4, minute:0-14, away, home } or { gameId, period, minute, clear:true }
+async function adminSetMark(body, pool) {
+  await requireAdmin(body);
+  const K = keys(pool);
+  const g = (await loadState(pool)).config.games.find(x => x.id === body.gameId);
+  if (!g) bad('Unknown game.');
+  const period = Math.floor(Number(body.period)), minute = Math.floor(Number(body.minute));
+  if (!(period >= 1 && period <= 4) || !(minute >= 0 && minute <= 14)) bad('Pick a quarter (1–4) and a minute (14 down to 0).');
+  const idx = B.markIndex(period, minute);
+  const fix = (await kv.get(K.fix)) || {};
+  const f = { ...(fix[g.id] || {}) };
+  if (body.clear) delete f[idx];
+  else {
+    const a = Number(body.away), h = Number(body.home);
+    if (!(Number.isInteger(a) && a >= 0 && a < 200 && Number.isInteger(h) && h >= 0 && h < 200)) bad('Enter both scores as whole numbers.');
+    f[idx] = [a, h];
+  }
+  fix[g.id] = f;
+  await kv.set(K.fix, fix); await bump(K);
   return { ok: true };
 }
 
@@ -403,7 +480,7 @@ export default async function handler(req, res) {
       const K = keys(pool);
       const state = await loadState(pool);
       await ensureDrawn(state, pool);
-      const games = await syncScores(state, K, false);
+      const games = withFix(await syncScores(state, K, false), await kv.get(K.fix));
       const rev = await kv.get(K.rev);
       if (req.query?.rev) return res.status(200).json({ rev: rev == null ? null : String(rev) });
       return res.status(200).json({ state: B.sanitizeState(state, Date.now()), games, rev: rev == null ? null : String(rev), serverNow: Date.now() });
@@ -413,6 +490,7 @@ export default async function handler(req, res) {
     const pool = poolOf(body.pool);
     const K = keys(pool);
     if (body.action === 'adminCheck') { try { await requireAdmin(body); return res.status(200).json({ ok: true }); } catch (e) { return res.status(200).json({ ok: false }); } }
+    if (body.action === 'adminSetMark') return res.status(200).json(await adminSetMark(body, pool));
     if (body.action === 'adminSetScore') return res.status(200).json(await adminSetScore(body, pool));
     if (body.action === 'adminSync') { await requireAdmin(body); const state = await loadState(pool); await syncScores(state, K, true); return res.status(200).json({ ok: true }); }
     const fn = actions[body.action];

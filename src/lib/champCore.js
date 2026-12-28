@@ -1,5 +1,7 @@
 // Boxes of Beef — Championship Week (the two conference championship games, Sun Jan 31 2027).
 // Shared by the browser and the server (pure functions, no I/O). Same format as the Christmas box pools.
+// MINUTE POOL: every game minute (15:00 -> 0:00 of each quarter, 60 marks, overtime excluded) pays 1/60 of the game's pot to the
+// box where the last digits of the two scores meet at that moment.
 // One entry = one person. Each person can hold any number of boxes on a shared 10x10 grid and holds those same
 // boxes in both games. Each game gets its OWN random draw of 0-9 digits (rows + columns).
 // Rows = away team's last digit, columns = home team's last digit. Four payouts per game: end of Q1, halftime, end of Q3, final.
@@ -13,12 +15,6 @@ export const DEFAULT_GAMES = [
   { id: 'nfc-champ', tbd: true, away: 'TBD', home: 'TBD', awayName: 'Visiting team', homeName: 'Home team', kickoff: '2027-01-31T23:30:00Z', label: 'NFC Championship', short: 'NFC Championship', when: 'Sun Jan 31 · evening · teams set after Jan 24' },
 ];
 
-export const PAYOUTS = [
-  { key: 'q1', label: '1st quarter', short: 'Q1' },
-  { key: 'q2', label: 'Halftime', short: 'Half' },
-  { key: 'q3', label: '3rd quarter', short: 'Q3' },
-  { key: 'q4', label: 'Final score', short: 'Final' },
-];
 
 export function initialState(pool = 'live') {
   const beta = pool === 'beta';
@@ -29,11 +25,10 @@ export function initialState(pool = 'live') {
       payInfo: 'Ask Kenny how to pay for your boxes.',
       entryFee: 30,
       perGamePerEntry: 15,
-      siteFeePerGame: 25, // taken off the top of EACH game's pot for the site/commissioner; the rest is paid out
+      siteFeePerGame: 30, // taken off the top of EACH game's pot for the site/commissioner; the rest is paid out
       squaresPerEntry: 0, // 0 = unlimited
       capV: 1,
       revealed: false, // the 0-9 numbers stay hidden until the admin reveals them (or the first kickoff)
-      payoutPct: [15, 25, 15, 45],
       joinOpen: true,
       locked: false,
       games: beta ? [] : DEFAULT_GAMES, // the beta pool gets its games picked by the admin (any game day); the real pool loads them from ESPN once the matchups are set
@@ -83,30 +78,23 @@ export function pots(state) {
 export const owedBy = (state, entryId) => squaresOf(state, entryId).length * state.config.entryFee;
 export const paidBy = (e) => Number(e?.paidAmount) || 0;
 
-export function payoutAmounts(state) {
-  const { perGame } = pots(state);
-  const pct = state.config.payoutPct;
-  const amts = pct.map(p => Math.round(perGame * p) / 100);
-  return amts;
-}
+// ---- the minute pool ----
+export const MINUTES = 60;           // 4 quarters x 15 one-minute marks (14:00 ... 0:00); overtime doesn't count
+export const markPeriod = (idx) => Math.floor(idx / 15) + 1;
+export const markMinute = (idx) => 14 - (idx % 15);
+export const markLabel = (idx) => `Q${markPeriod(idx)} ${markMinute(idx)}:00`;
+export const markIndex = (period, minute) => (period - 1) * 15 + (14 - minute);
+// What ONE minute pays: the game's prize pot (boxes x $15 minus the site fee) split 60 ways.
+export const minuteAmount = (state) => pots(state).perGame / MINUTES;
 
 // ---- scores ----
-// game score record: { state:'pre'|'in'|'post', period, status, away:{score, lines:[]}, home:{score, lines:[]}, manual? }
-const sum = (a, n) => a.slice(0, n).reduce((s, x) => s + (Number(x) || 0), 0);
-
-// How many of the 4 payouts are decided right now (0-4).
-export function decided(gs) {
-  if (!gs || gs.state === 'pre' || !gs.away || !gs.home) return 0;
-  if (gs.state === 'post') return 4;
-  const quartersDone = Math.max(0, Math.min(3, (gs.status === 'STATUS_HALFTIME' ? 2 : gs.status === 'STATUS_END_PERIOD' ? gs.period : (gs.period || 1) - 1)));
-  const have = Math.min(gs.away.lines?.length || 0, gs.home.lines?.length || 0);
-  return Math.min(quartersDone, have, 3);
-}
-
-// Cumulative score after payout k (0..3). Final (3) uses the full score, overtime included.
-export function scoreAt(gs, k) {
-  if (k === 3) return { away: Number(gs.away.score) || 0, home: Number(gs.home.score) || 0 };
-  return { away: sum(gs.away.lines || [], k + 1), home: sum(gs.home.lines || [], k + 1) };
+// game score record: { state:'pre'|'in'|'post', period, clock, status, away:{score, lines:[]}, home:{score, lines:[]},
+//   marks:[60 x ([away,home] | null)], fix:{ [markIndex]: [away,home] } (commissioner corrections), manual? }
+// Effective score at each minute mark (corrections win over what ESPN's play-by-play gave us).
+export function marksFor(gs) {
+  const out = Array.from({ length: MINUTES }, (_, i) => (Array.isArray(gs?.marks?.[i]) ? gs.marks[i] : null));
+  for (const [k, v] of Object.entries(gs?.fix || {})) { const i = Number(k); if (i >= 0 && i < MINUTES && Array.isArray(v)) out[i] = v; }
+  return out;
 }
 
 export function squareFor(axes, away, home) {
@@ -117,20 +105,20 @@ export function squareFor(axes, away, home) {
   return r * 10 + c;
 }
 
-// Everything decided so far for one game: [{ key, label, short, pct, amount, away, home, square, ownerId }]
+// Every minute decided so far for one game: [{ idx, label, away, home, square, ownerId, amount }]
 export function settleGame(state, gs, gameId) {
-  const n = decided(gs);
-  const amts = payoutAmounts(state);
+  const amount = minuteAmount(state);
+  const ax = axesFor(state.axes, gameId);
   const out = [];
-  for (let k = 0; k < n; k++) {
-    const sc = scoreAt(gs, k);
-    const square = squareFor(axesFor(state.axes, gameId), sc.away, sc.home);
-    out.push({ ...PAYOUTS[k], pct: state.config.payoutPct[k], amount: amts[k], away: sc.away, home: sc.home, square, ownerId: square == null ? null : state.squares[square] });
-  }
+  marksFor(gs).forEach((m, idx) => {
+    if (!m) return;
+    const square = squareFor(ax, Number(m[0]) || 0, Number(m[1]) || 0);
+    out.push({ idx, label: markLabel(idx), amount, away: Number(m[0]) || 0, home: Number(m[1]) || 0, square, ownerId: square == null ? null : state.squares[square] });
+  });
   return out;
 }
 
-// The square that would win if the current quarter ended right now (live games only).
+// The square that holds the minute right now (live games only) — it keeps the prize if the score doesn't change.
 export function liveSquare(state, gs, gameId) {
   const ax = axesFor(state.axes, gameId);
   if (!gs || gs.state !== 'in' || !ax) return null;

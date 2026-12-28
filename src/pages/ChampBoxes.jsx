@@ -583,6 +583,7 @@ function AdminPanel({ state, games, adminHash, run, busy, assignTo, setAssignTo,
           <div className="flex items-end gap-2 flex-wrap">
             <label style={{ fontSize: 12, color: T.muted }}>Game day (YYYYMMDD)<input value={gdate} onChange={e => setGdate(e.target.value)} inputMode="numeric" style={{ ...inputStyle, width: 130 }} /></label>
             <Btn small disabled={busy} onClick={() => act('adminPickGames', { date: gdate }, 'Picked 2 random games.')}>🎲 Pick 2 random games</Btn>
+            <Btn small kind="gold" disabled={busy || state.axesDrawn} onClick={() => act('adminAddTestPeople', { count: 19, boxes: 5 }, 'Added 19 test people with 5 boxes each.')}>👥 Add 19 test people (5 boxes each)</Btn>
             <Btn small kind="red" disabled={busy} onClick={() => { if (window.confirm('Wipe ALL practice entries, squares and numbers?')) act('adminResetBeta', {}, 'Practice pool reset.'); }}>Reset practice pool</Btn>
           </div>
           <div style={{ color: T.muted, fontSize: 12, marginTop: 6 }}>{c.games.length ? `Playing: ${c.games.map(g => `${g.label} (${g.when})`).join('  ·  ')}` : 'No games picked yet.'}</div>

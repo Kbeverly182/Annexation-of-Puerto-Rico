@@ -293,6 +293,32 @@ const actions = {
     if (body.entryId) { if (!state.entries.some(x => x.id === body.entryId)) bad('Unknown entry.'); state.squares[sq] = body.entryId; } else state.squares[sq] = null;
     return { state, data: { ok: true } };
   },
+  // PRACTICE POOL ONLY: add pretend people (each with `boxes` random open squares) so the grid fills up for a test run.
+  async adminAddTestPeople({ state, body, pool }) {
+    await requireAdmin(body);
+    if (pool !== 'beta') bad('Test people can only be added to the practice pool.');
+    if (state.axes || state.config.locked) bad('Picking is closed — reset the practice pool first if you want to add test people.');
+    const count = Math.floor(Number(body.count)), boxes = Math.floor(Number(body.boxes));
+    if (!(count >= 1 && count <= 50) || !(boxes >= 1 && boxes <= 20)) bad('Use 1–50 people and 1–20 boxes each.');
+    const FIRST = ['Alex','Blake','Casey','Drew','Evan','Frank','Gina','Hank','Ivy','Jack','Kara','Liam','Maya','Nate','Olive','Pete','Quinn','Rosa','Sam','Tina','Uma','Vic','Wes','Xena','Yuri','Zack'];
+    const LAST = ['Adams','Baker','Clark','Davis','Evans','Foster','Grant','Hayes','Jones','Kelly','Lopez','Moore','Nolan','Owens','Price','Reyes','Stone','Turner','Vance','Wells'];
+    const empty = state.squares.map((id, i) => (id ? -1 : i)).filter(i => i >= 0);
+    if (empty.length < count * boxes) bad(`Only ${empty.length} open squares are left — not enough for ${count} people × ${boxes} boxes.`);
+    for (let i = empty.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [empty[i], empty[j]] = [empty[j], empty[i]]; }
+    const used = new Set(state.entries.map(e => norm(e.name)));
+    let made = 0, k = 0;
+    while (made < count) {
+      const name = `${FIRST[k % FIRST.length]} ${LAST[(Math.floor(k / FIRST.length) * 7 + k) % LAST.length]}`; k++;
+      if (k > 2000) bad('Could not make enough unique test names.');
+      if (used.has(norm(name))) continue;
+      used.add(norm(name));
+      const e = { id: mkId(), name, paidAmount: 0, createdAt: Date.now(), test: true }; // no PIN
+      state.entries.push(e);
+      for (let b = 0; b < boxes; b++) state.squares[empty.pop()] = e.id;
+      made++;
+    }
+    return { state, data: { ok: true, added: made } };
+  },
   // Hand every empty square out at random, as evenly as possible (people with the fewest squares first).
   async adminFillRandom({ state, body }) {
     await requireAdmin(body);

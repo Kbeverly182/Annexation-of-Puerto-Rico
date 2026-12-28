@@ -3,6 +3,18 @@ import { kv } from '@vercel/kv';
 const ALLOWED_KEYS = new Set(['survivor-pool-v1', 'revival-survivor-pool-v1', 'confidence-pool-v1', 'lineup-pool-v1', 'admin-config', 'player-props-v1', 'poultry-bowl-v1', 'poultry-bowl-beta-v1']);
 
 
+// The ticker message rides along inside the whole-pool save, so an older copy open in another tab/phone used to
+// put the previous message back. Each ticker edit is stamped (tickerAt); a save only changes the stored ticker
+// if its stamp is newer than the stored one.
+function protectTicker(merged, stored) {
+  if (!stored || typeof stored !== 'object' || !merged || typeof merged !== 'object') return merged;
+  const inT = Number(merged.tickerAt) || 0, stT = Number(stored.tickerAt) || 0;
+  if (stT > inT) {
+    return { ...merged, tickerMessage: stored.tickerMessage ?? '', tickerAt: stored.tickerAt };
+  }
+  return merged;
+}
+
 const blank = (v) => v == null || v === '' || (Array.isArray(v) && v.length === 0);
 
 // Keeps anything already stored that the incoming copy is missing (picks, order, tiebreaker, results,
@@ -143,6 +155,7 @@ export default async function handler(req, res) {
             const { __clears, ...doc } = body;
             merged = { ...doc, picks: mergeStampedPicks(doc, stored, __clears, key !== 'lineup-pool-v1') };
           } else merged = protectPicks(body, stored);
+          merged = protectTicker(merged, stored);
           await kv.set(key, merged);
           await kv.set(key + ':rev', rev);
           if (STAMPED_KEYS.has(key)) mergedPicks = merged.picks;

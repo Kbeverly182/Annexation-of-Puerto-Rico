@@ -589,6 +589,7 @@ export default function ConfidencePool() {
       mnfActual: {},
       chatMessages: [],
       tickerMessage: '',
+      tickerAt: Date.now(),
       currentWeek: 1,
     });
     setNewSeasonConfirm(false);
@@ -626,7 +627,7 @@ export default function ConfidencePool() {
   };
 
   const setTickerMessage = (text) => {
-    persist({ ...data, tickerMessage: text });
+    persist({ ...data, tickerMessage: text, tickerAt: Date.now() });
   };
   const postMessage = (text) => {
     const me = data.participants.find(p => p.id === myId);

@@ -618,6 +618,7 @@ export default function SurvivorPool() {
       picks: {},
       chatMessages: [],
       tickerMessage: '',
+      tickerAt: Date.now(),
       currentWeek: 1,
     }, [], [], { all: true });
     setNewSeasonConfirm(false);
@@ -659,7 +660,7 @@ export default function SurvivorPool() {
   };
 
   const setTickerMessage = (text) => {
-    persist({ ...data, tickerMessage: text });
+    persist({ ...data, tickerMessage: text, tickerAt: Date.now() });
   };
   const postMessage = (text) => {
     const me = data.participants.find(p => p.id === myId);

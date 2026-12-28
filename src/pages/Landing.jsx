@@ -1,13 +1,32 @@
 import React, { useState, useEffect } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { Skull, Flame, ListOrdered, Users, ChevronRight, Coins, Mail, Copy, Check, X, Loader2 } from 'lucide-react';
+import { Skull, Flame, ListOrdered, Users, ChevronRight, Coins, Mail, Copy, Check, X, Loader2, Archive, ChevronDown, Trophy } from 'lucide-react';
 import { useAdminMode } from '../lib/admin';
-import { apiGetPool } from '../lib/api';
+import { apiGetPool, apiSavePool } from '../lib/api';
 
 const POOL_KEYS = ['survivor-pool-v1', 'revival-survivor-pool-v1', 'confidence-pool-v1', 'lineup-pool-v1'];
 
+// Finished pools get moved into the Archive section at the bottom of the page (still one tap away, results intact).
+// The admin archives / restores pools with the buttons on each card; the list is saved under ARCHIVE_KEY.
+// Until it has ever been saved, these two are treated as archived.
+const ARCHIVE_KEY = 'site-archive-v1';
+const DEFAULT_ARCHIVED = ['survivor', 'poultry'];
+
+// The Poultry Bowl has its own big banner up top while it's active; this is how it looks as an archive entry.
+const POULTRY = {
+  id: 'poultry',
+  to: '/poultry',
+  icon: Trophy,
+  title: 'The Poultry Bowl',
+  type: 'Thanksgiving Week Pool',
+  desc: 'Thanksgiving week · 5 games.',
+  color: '#E8A23D',
+  fee: 20,
+};
+
 const POOLS = [
   {
+    id: 'survivor',
     to: '/survivor',
     icon: Skull,
     title: 'The Annexation of Puerto Rico',
@@ -17,6 +36,7 @@ const POOLS = [
     fee: 20,
   },
   {
+    id: 'revival',
     to: '/revival',
     icon: Flame,
     title: 'The Icebox',
@@ -26,6 +46,7 @@ const POOLS = [
     fee: 20,
   },
   {
+    id: 'confidence',
     to: '/confidence',
     icon: ListOrdered,
     title: 'Confidence Pool',
@@ -35,6 +56,7 @@ const POOLS = [
     fee: 25,
   },
   {
+    id: 'lineup',
     to: '/lineup',
     icon: Users,
     title: 'Where\'s the Beef',
@@ -55,6 +77,9 @@ export default function Landing() {
   const [pbOpen, setPbOpen] = useState(false); // flips on when the admin opens the Poultry Bowl
   const [pbTeaser, setPbTeaser] = useState(false); // admin has chosen to show the coming-soon teaser to everyone
   const [pbMsg, setPbMsg] = useState(false); // Poultry Bowl click message while it's still locked
+  const [archived, setArchived] = useState(DEFAULT_ARCHIVED); // ids of finished pools
+  const [archiveOpen, setArchiveOpen] = useState(false);
+  const [archiveErr, setArchiveErr] = useState('');
 
   useEffect(() => {
     (async () => {
@@ -64,7 +89,22 @@ export default function Landing() {
         setPbTeaser(!!pb?.showTeaser || !!pb?.open);
       } catch (e) { /* stay locked if we can't tell */ }
     })();
+    (async () => {
+      try {
+        const doc = await apiGetPool(ARCHIVE_KEY);
+        if (doc && Array.isArray(doc.archived)) setArchived(doc.archived);
+      } catch (e) { /* keep the default list */ }
+    })();
   }, []);
+
+  const toggleArchive = async (id) => {
+    const prev = archived;
+    const next = prev.includes(id) ? prev.filter(x => x !== id) : [...prev, id];
+    setArchived(next);
+    setArchiveErr('');
+    try { await apiSavePool(ARCHIVE_KEY, { archived: next, updatedAt: Date.now() }); }
+    catch (e) { setArchived(prev); setArchiveErr('Could not save that change — try again.'); }
+  };
 
   // Pulls every pool's participant list and returns one deduplicated set of email addresses
   // across all three — someone entered in more than one pool with the same address only shows
@@ -102,6 +142,63 @@ export default function Landing() {
       setCopied(true);
       setTimeout(() => setCopied(false), 2000);
     }).catch(() => { /* non-fatal — text box below still works */ });
+  };
+
+  const renderCard = (pool, isArchived) => {
+    const Icon = pool.icon;
+    const Wrapper = pool.comingSoon ? 'div' : Link;
+    const wrapperProps = pool.comingSoon ? {} : { to: pool.to };
+    return (
+      <Wrapper
+        key={pool.to}
+        {...wrapperProps}
+        className="pool-card block rounded px-5 py-4 flex items-center gap-4"
+        style={{
+          '--accent': pool.color,
+          background: `${pool.color}0d`,
+          border: '1px solid #E5E3DD',
+          borderLeft: `5px solid ${pool.color}`,
+          boxShadow: '0 1px 3px rgba(0,0,0,0.06)',
+          opacity: pool.comingSoon ? 0.6 : isArchived ? 0.85 : 1,
+          cursor: pool.comingSoon ? 'default' : 'pointer',
+        }}
+      >
+        <div className="shrink-0 w-11 h-11 rounded-full flex items-center justify-center" style={{ background: isArchived ? '#9AA39E' : pool.color, boxShadow: `0 3px 8px ${pool.color}66` }}>
+          <Icon size={20} color="#FFFFFF" />
+        </div>
+        <div className="flex-1">
+          <div className="font-head text-lg uppercase tracking-wide flex items-center gap-2">
+            {pool.title}
+            {isArchived && (
+              <span className="font-mono text-[10px] px-2 py-0.5 rounded uppercase" style={{ background: '#EFEDE8', color: '#7A8580', border: '1px solid #E5E3DD' }}>Completed</span>
+            )}
+            {pool.comingSoon && (
+              <span className="font-mono text-[10px] px-2 py-0.5 rounded uppercase" style={{ background: '#EFEDE8', color: '#7A8580', border: '1px solid #E5E3DD' }}>
+                Coming soon
+              </span>
+            )}
+          </div>
+          <div className="font-mono text-[10px] uppercase tracking-wide mb-0.5" style={{ color: pool.color }}>{pool.type}</div>
+          <div className="font-mono text-xs" style={{ color: '#7A8580' }}>{isArchived ? 'Season complete — tap to look back at the results.' : pool.desc}</div>
+          {!isArchived && (
+            <div className="font-mono text-[10px] uppercase tracking-wide mt-1.5 flex items-center gap-1" style={{ color: pool.color }}>
+              <Coins size={11} /> Entry Fee: {pool.fee} units
+            </div>
+          )}
+          {isAdmin && (
+            <button
+              type="button"
+              onClick={e => { e.preventDefault(); e.stopPropagation(); toggleArchive(pool.id); }}
+              className="font-mono text-[10px] uppercase mt-2 px-2 py-1 rounded flex items-center gap-1"
+              style={{ background: '#1D4ED80d', border: '1px solid #1D4ED855', color: '#1D4ED8' }}
+            >
+              <Archive size={11} /> {isArchived ? 'Restore to main page' : 'Move to archive'}
+            </button>
+          )}
+        </div>
+        {!pool.comingSoon && <ChevronRight size={18} className="shrink-0" color={pool.color} />}
+      </Wrapper>
+    );
   };
 
   return (
@@ -245,66 +342,81 @@ export default function Landing() {
             </a>
           </div>
 
-          {POOLS.map(pool => {
-            const Icon = pool.icon;
-            const Wrapper = pool.comingSoon ? 'div' : Link;
-            const wrapperProps = pool.comingSoon ? {} : { to: pool.to };
-            return (
-              <Wrapper
-                key={pool.to}
-                {...wrapperProps}
-                className="pool-card block rounded px-5 py-4 flex items-center gap-4"
-                style={{
-                  '--accent': pool.color,
-                  background: `${pool.color}0d`,
-                  border: '1px solid #E5E3DD',
-                  borderLeft: `5px solid ${pool.color}`,
-                  boxShadow: '0 1px 3px rgba(0,0,0,0.06)',
-                  opacity: pool.comingSoon ? 0.6 : 1,
-                  cursor: pool.comingSoon ? 'default' : 'pointer',
-                }}
-              >
-                <div className="shrink-0 w-11 h-11 rounded-full flex items-center justify-center" style={{ background: pool.color, boxShadow: `0 3px 8px ${pool.color}66` }}>
-                  <Icon size={20} color="#FFFFFF" />
-                </div>
-                <div className="flex-1">
-                  <div className="font-head text-lg uppercase tracking-wide flex items-center gap-2">
-                    {pool.title}
-                    {pool.comingSoon && (
-                      <span className="font-mono text-[10px] px-2 py-0.5 rounded uppercase" style={{ background: '#EFEDE8', color: '#7A8580', border: '1px solid #E5E3DD' }}>
-                        Coming soon
-                      </span>
-                    )}
-                  </div>
-                  <div className="font-mono text-[10px] uppercase tracking-wide mb-0.5" style={{ color: pool.color }}>{pool.type}</div>
-                  <div className="font-mono text-xs" style={{ color: '#7A8580' }}>{pool.desc}</div>
-                  <div className="font-mono text-[10px] uppercase tracking-wide mt-1.5 flex items-center gap-1" style={{ color: pool.color }}>
-                    <Coins size={11} /> Entry Fee: {pool.fee} units
-                  </div>
-                </div>
-                {!pool.comingSoon && <ChevronRight size={18} className="shrink-0" color={pool.color} />}
-              </Wrapper>
-            );
-          })}
-
-          {/* THE POULTRY BOWL — finished. Kept as a small "archive" card below the live pools so the
-              final standings and history stay one tap away. */}
-          {(pbOpen || isAdmin) && (
-            <Link
-              to="/poultry"
-              className="pool-card block rounded px-5 py-3 flex items-center gap-4"
-              style={{ '--accent': '#E8A23D', background: '#E8A23D0d', border: '1px solid #E5E3DD', borderLeft: '5px solid #E8A23D', boxShadow: '0 1px 3px rgba(0,0,0,0.06)' }}
-            >
-              <img src="/poultry-bowl.jpg" alt="" style={{ width: 44, height: 44, borderRadius: '50%', objectFit: 'cover', flexShrink: 0, filter: 'grayscale(0.35)' }} />
-              <div className="flex-1">
-                <div className="font-head text-base uppercase tracking-wide flex items-center gap-2">
-                  🦃 The Poultry Bowl
-                  <span className="font-mono text-[10px] px-2 py-0.5 rounded uppercase" style={{ background: '#EFEDE8', color: '#7A8580', border: '1px solid #E5E3DD' }}>Archived</span>
-                </div>
-                <div className="font-mono text-xs" style={{ color: '#7A8580' }}>Thanksgiving week · final results, picks and payouts</div>
+          {/* THE POULTRY BOWL — Thanksgiving-week pool. Stays locked (clicking shows a note) until the
+              admin ticks "Open the pool to everyone" on the Poultry Bowl page, then it links through. */}
+          {(pbTeaser || isAdmin) && !archived.includes('poultry') && (
+          <div className="mb-2">
+            {isAdmin && !pbTeaser && (
+              <div className="font-mono text-[10px] uppercase px-2 py-1 rounded mb-1" style={{ background: '#C1443A22', border: '1px solid #C1443A', color: '#C1443A' }}>Admin preview — the public can't see this yet</div>
+            )}
+            <div className="relative flex items-center justify-center gap-2 px-2 pt-3 pb-1">
+              <span className="pb-sparkle" style={{ left: '4%', top: '2px', fontSize: '18px', animationDelay: '0s' }}>✦</span>
+              <span className="pb-sparkle" style={{ left: '30%', top: '-4px', fontSize: '12px', animationDelay: '0.5s' }}>✦</span>
+              <span className="pb-sparkle" style={{ right: '28%', top: '0px', fontSize: '15px', animationDelay: '1s' }}>✦</span>
+              <span className="pb-sparkle" style={{ right: '3%', top: '6px', fontSize: '20px', animationDelay: '0.3s' }}>✦</span>
+              <span className="pb-sparkle" style={{ left: '48%', bottom: '-2px', fontSize: '13px', animationDelay: '0.8s' }}>✦</span>
+              <svg className="pb-arrow" width="34" height="44" viewBox="0 0 34 44">
+                <rect x="11" y="2" width="12" height="22" rx="4" fill="#E23D3D" />
+                <polygon points="2,22 32,22 17,42" fill="#E23D3D" />
+              </svg>
+              <div className="pb-text" style={{ fontSize: '27px' }}>
+                Click here for<br />the Poultry Bowl!
               </div>
-              <ChevronRight size={18} className="shrink-0" color="#E8A23D" />
-            </Link>
+              <svg className="pb-arrow" width="34" height="44" viewBox="0 0 34 44" style={{ animationDelay: '0.4s' }}>
+                <rect x="11" y="2" width="12" height="22" rx="4" fill="#E23D3D" />
+                <polygon points="2,22 32,22 17,42" fill="#E23D3D" />
+              </svg>
+            </div>
+            <button
+              type="button"
+              className="pb-card"
+              onClick={() => { if (pbOpen) { navigate('/poultry'); return; } setPbMsg(true); setTimeout(() => setPbMsg(false), 5000); }}
+              aria-label="The Poultry Bowl — Thanksgiving week pool (opening soon)"
+            >
+              <img src="/poultry-bowl.jpg" alt="A turkey in a football helmet carrying a football" style={{ display: 'block', width: '100%', height: 'auto' }} />
+              <span className="font-mono uppercase" style={{ position: 'absolute', top: 8, right: 8, background: '#1C2823dd', color: '#FFE27A', border: '1px solid #E8A23D', borderRadius: 4, padding: '2px 8px', fontSize: 10, letterSpacing: '0.06em' }}>
+                {pbOpen ? '🏈 Now open — tap to play!' : '🔒 Opening soon'}
+              </span>
+              <span className="font-mono uppercase" style={{ position: 'absolute', left: 0, right: 0, bottom: 0, background: 'linear-gradient(transparent, #000000cc)', color: '#FFFFFF', padding: '22px 10px 8px', fontSize: 11, letterSpacing: '0.05em', textAlign: 'center' }}>
+                Thanksgiving Week · 5 games · Entry 20 units
+              </span>
+            </button>
+            {isAdmin && (
+              <button type="button" onClick={() => toggleArchive('poultry')} className="font-mono text-[10px] uppercase mt-2 px-2 py-1 rounded flex items-center gap-1" style={{ background: '#1D4ED80d', border: '1px solid #1D4ED855', color: '#1D4ED8' }}>
+                <Archive size={11} /> Move the Poultry Bowl to the archive
+              </button>
+            )}
+            {pbMsg && (
+              <div className="font-mono text-xs mt-2 px-3 py-2 rounded" style={{ background: '#FFF6DD', border: '1px solid #E8A23D', color: '#7A4A00' }}>
+                🦃 Gobble gobble! The Poultry Bowl isn't open yet — Kenny is still cooking up the rules. Check back soon!
+              </div>
+            )}
+          </div>
+          )}
+
+          {POOLS.filter(p => !archived.includes(p.id)).map(pool => renderCard(pool, false))}
+
+          {/* ARCHIVE — finished pools live here so the page stays tidy. Still fully viewable. */}
+          {(archived.length > 0 || isAdmin) && (
+            <div className="pt-3">
+              <button
+                type="button"
+                onClick={() => setArchiveOpen(o => !o)}
+                className="w-full flex items-center justify-between gap-2 rounded px-4 py-3 font-head text-sm uppercase tracking-wide"
+                style={{ background: '#F1EFEA', border: '1px solid #E5E3DD', color: '#4A544E' }}
+                aria-expanded={archiveOpen}
+              >
+                <span className="flex items-center gap-2"><Archive size={16} /> Archive ({archived.length}) <span className="font-mono text-[10px] normal-case" style={{ color: '#7A8580' }}>finished pools &amp; final results</span></span>
+                <ChevronDown size={16} style={{ transform: archiveOpen ? 'rotate(180deg)' : 'none', transition: 'transform 0.15s' }} />
+              </button>
+              {archiveOpen && (
+                <div className="mt-3 space-y-3">
+                  {archived.length === 0 && <div className="font-mono text-xs px-1" style={{ color: '#7A8580' }}>Nothing archived yet.</div>}
+                  {[...POOLS, POULTRY].filter(p => archived.includes(p.id)).map(pool => renderCard(pool, true))}
+                </div>
+              )}
+              {archiveErr && <div className="font-mono text-[10px] mt-2" style={{ color: '#C1443A' }}>{archiveErr}</div>}
+            </div>
           )}
         </div>
 

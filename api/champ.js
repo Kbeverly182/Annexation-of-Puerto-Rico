@@ -43,6 +43,7 @@ async function loadState(pool) {
   s.config = { ...base.config, ...(s.config || {}), games: (s.config?.games && s.config.games.length) ? s.config.games : base.config.games };
   if (!s.config.capV) { s.config.squaresPerEntry = 0; s.config.capV = 1; } // squares per entry is unlimited
   if (!s.config.feeV) { s.config.siteFeePerGame = 30; s.config.feeV = 1; } // site fee became $30 per game (a stored $25 from the first draft is replaced once)
+  s.config.games = s.config.games.map((g, i) => (g.mode ? g : { ...g, mode: i === 0 ? 'minute' : 'change', ...(g.tbd ? { short: i === 0 ? 'Game 1' : 'Game 2' } : {}) })); // game 1 = minute pool, game 2 = score-change pool
   s.entries = s.entries || [];
   if (!s.config.boxPayV) { // payment became per box: anyone previously marked paid is treated as paid for the boxes they hold now
     s.config.boxPayV = 1;
@@ -87,8 +88,24 @@ async function getPlays(eventId) {
   const j = await r.json();
   let raw = Array.isArray(j.plays) ? j.plays : [];
   if (!raw.length && j.drives) raw = [...(j.drives.previous || []).flatMap(d => d.plays || []), ...(j.drives.current?.plays || [])];
-  return raw.map(p => ({ period: Number(p.period?.number ?? p.period) || 0, sec: clockSec(p.clock?.displayValue ?? p.clock), away: Number(p.awayScore), home: Number(p.homeScore) }))
+  return raw.map(p => ({ period: Number(p.period?.number ?? p.period) || 0, sec: clockSec(p.clock?.displayValue ?? p.clock), clock: String(p.clock?.displayValue ?? p.clock ?? ''), away: Number(p.awayScore), home: Number(p.homeScore) }))
     .filter(p => p.period >= 1 && p.sec != null && Number.isFinite(p.away) && Number.isFinite(p.home));
+}
+// Score-change pool: every time the score changes after a play, that's one payout for the box matching the NEW score.
+// Scores only go up, so if the score drops back to an earlier one (a touchdown that gets overturned) the last change is taken back.
+export function changesFromPlays(plays) {
+  const ordered = plays.map((p, i) => ({ p, i })).sort((x, y) => (x.p.period * 10000 + (900 - x.p.sec)) - (y.p.period * 10000 + (900 - y.p.sec)) || x.i - y.i).map(x => x.p);
+  const stack = [];
+  let cur = [0, 0];
+  for (const p of ordered) {
+    if (p.away === cur[0] && p.home === cur[1]) continue;
+    const prev = stack.length >= 2 ? stack[stack.length - 2] : { a: 0, h: 0 };
+    if (stack.length && p.away === prev.a && p.home === prev.h) { stack.pop(); cur = [p.away, p.home]; continue; } // overturned
+    if (p.away + p.home < cur[0] + cur[1]) continue; // a score can't go down for any other reason — ignore the odd data point
+    stack.push({ a: p.away, h: p.home, p: p.period, c: p.clock });
+    cur = [p.away, p.home];
+  }
+  return stack;
 }
 export function marksFromPlays(plays, rec) {
   const marks = Array(B.MINUTES).fill(null);
@@ -156,11 +173,11 @@ export async function syncScores(state, K, force = false) {
       };
       rec.eventId = ev.id;
       const prev = games[g.id];
-      if (rec.state === 'pre') rec.marks = [];
-      else if (prev?.state === 'post' && rec.state === 'post' && (prev.marks || []).filter(Boolean).length === B.MINUTES) rec.marks = prev.marks;
+      if (rec.state === 'pre') { rec.marks = []; rec.changes = []; }
+      else if (prev?.state === 'post' && rec.state === 'post' && (prev.marks || []).filter(Boolean).length === B.MINUTES && Array.isArray(prev.changes)) { rec.marks = prev.marks; rec.changes = prev.changes; }
       else {
-        try { rec.marks = marksFromPlays(await getPlays(ev.id), rec); }
-        catch (e) { console.error('[api/champ plays]', e && (e.message || e)); rec.marks = prev?.marks || marksFromPlays([], rec); }
+        try { const plays = await getPlays(ev.id); rec.marks = marksFromPlays(plays, rec); rec.changes = changesFromPlays(plays); }
+        catch (e) { console.error('[api/champ plays]', e && (e.message || e)); rec.marks = prev?.marks || marksFromPlays([], rec); rec.changes = prev?.changes || []; }
       }
       const before = JSON.stringify({ ...games[g.id], updatedAt: 0 });
       if (before !== JSON.stringify({ ...rec, updatedAt: 0 })) changed = true;
@@ -191,6 +208,13 @@ function eventsToGames(json) {
     const matchup = `${awayName} @ ${homeName}`;
     return { id: `${away}-${home}`.toLowerCase(), away, home, awayName, homeName, kickoff: ev.date, label: tag ? `${tag}: ${matchup}` : matchup, short: `${conf ? conf + ' · ' : ''}${away} @ ${home}`, when };
   }).filter(Boolean);
+}
+
+// Game 1 (first kickoff) is the MINUTE pool, game 2 is the SCORE-CHANGE pool. With a single game (practice only) the same game is played twice, once each way.
+function assignModes(list, allowDuplicate) {
+  const g = [...list].sort((x, y) => Date.parse(x.kickoff) - Date.parse(y.kickoff));
+  if (g.length === 1 && allowDuplicate) g.push({ ...g[0], id: g[0].id + '-sc' });
+  return g.map((x, i) => ({ ...x, mode: i === 0 ? 'minute' : 'change' }));
 }
 
 // commissioner corrections to individual minute marks ride along on each game record
@@ -362,9 +386,9 @@ const actions = {
     const evs = eventsToGames(json).sort((x, y) => Date.parse(x.kickoff) - Date.parse(y.kickoff));
     if (!evs.length) bad('ESPN has no games listed for that date yet. The matchups are set once the divisional round (Jan 23–24) is over — try again then.');
     if (evs.length !== 2 && !body.force) bad(`ESPN lists ${evs.length} games on that date, not 2. Check the date, or press “Load anyway” if that’s right.`);
-    state.config.games = evs;
+    state.config.games = assignModes(evs, false);
     await kv.set(K.games, {}); await kv.set(K.fix, {});
-    return { state, data: { ok: true, games: evs.map(g => g.label) } };
+    return { state, data: { ok: true, games: state.config.games.map(g => `${g.mode === 'minute' ? 'Minute pool' : 'Score-change pool'}: ${g.label}`) } };
   },
   // ----- beta pool only: practice games -----
   // Picks 2 random games from ESPN's schedule for a date (YYYYMMDD) so the practice pool can be played on any game day.
@@ -381,7 +405,7 @@ const actions = {
     const upcoming = evs.filter(g => Date.parse(g.kickoff) > Date.now() + 10 * 60000);
     if (upcoming.length >= 2) evs.splice(0, evs.length, ...upcoming);
     for (let i = evs.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [evs[i], evs[j]] = [evs[j], evs[i]]; }
-    const picks = evs.slice(0, 2).sort((x, y) => Date.parse(x.kickoff) - Date.parse(y.kickoff));
+    const picks = assignModes(evs.slice(0, 2), true);
     state.config.games = picks;
     state.axes = null; state.config.locked = false; state.config.revealed = false;
     await kv.set(K.games, {}); await kv.set(K.fix, {});
@@ -499,6 +523,31 @@ async function adminSetMark(body, pool) {
   return { ok: true };
 }
 
+// correct the score-change list of one game: body { gameId, op:'remove'|'add'|'restore', away, home }
+//   remove  = ignore the change that made the score away–home;  add = a change ESPN missed;  restore = undo either of those for that score
+async function adminSetChange(body, pool) {
+  await requireAdmin(body);
+  const K = keys(pool);
+  const g = (await loadState(pool)).config.games.find(x => x.id === body.gameId);
+  if (!g) bad('Unknown game.');
+  const a = Number(body.away), h = Number(body.home);
+  if (!(Number.isInteger(a) && a >= 0 && a < 200 && Number.isInteger(h) && h >= 0 && h < 200)) bad('Enter both scores as whole numbers.');
+  if (!(a + h > 0)) bad('0–0 isn’t a score change.');
+  const all = (await kv.get(K.fix)) || {};
+  const f = { ...(all[g.id] || {}) };
+  const chg = { add: [...(f.chg?.add || [])], remove: [...(f.chg?.remove || [])] };
+  const key = `${a}-${h}`;
+  chg.add = chg.add.filter(x => `${x[0]}-${x[1]}` !== key);
+  chg.remove = chg.remove.filter(x => x !== key);
+  if (body.op === 'remove') chg.remove.push(key);
+  else if (body.op === 'add') chg.add.push([a, h]);
+  else if (body.op !== 'restore') bad('Unknown change.');
+  if (chg.add.length || chg.remove.length) f.chg = chg; else delete f.chg;
+  all[g.id] = f;
+  await kv.set(K.fix, all); await bump(K);
+  return { ok: true };
+}
+
 export default async function handler(req, res) {
   try {
     if (req.method === 'GET') {
@@ -516,6 +565,7 @@ export default async function handler(req, res) {
     const pool = poolOf(body.pool);
     const K = keys(pool);
     if (body.action === 'adminCheck') { try { await requireAdmin(body); return res.status(200).json({ ok: true }); } catch (e) { return res.status(200).json({ ok: false }); } }
+    if (body.action === 'adminSetChange') return res.status(200).json(await adminSetChange(body, pool));
     if (body.action === 'adminSetMark') return res.status(200).json(await adminSetMark(body, pool));
     if (body.action === 'adminSetScore') return res.status(200).json(await adminSetScore(body, pool));
     if (body.action === 'adminSync') { await requireAdmin(body); const state = await loadState(pool); await syncScores(state, K, true); return res.status(200).json({ ok: true }); }

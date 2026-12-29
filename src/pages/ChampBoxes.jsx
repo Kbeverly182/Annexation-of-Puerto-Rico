@@ -149,7 +149,7 @@ export default function Boxes({ beta = false }) {
   };
 
   return (
-    <Shell beta={beta} kicker={beta ? '🧪 Practice run · two random games · one entry' : undefined} subtitle={gl.length ? gl.map(g => g.label).join(' · ') : 'Games get picked by the admin'} right={isAdmin ? <button onClick={exitAdmin} style={{ color: T.gold, fontSize: 12 }}>Exit admin</button> : <button onClick={openPrompt} style={{ color: T.muted, fontSize: 12 }}>Admin</button>}>
+    <Shell beta={beta} kicker={beta ? '🧪 Practice run · real NFL games · one entry' : undefined} subtitle={gl.length ? gl.map(g => g.label).join(' · ') : 'Games get picked by the admin'} right={isAdmin ? <button onClick={exitAdmin} style={{ color: T.gold, fontSize: 12 }}>Exit admin</button> : <button onClick={openPrompt} style={{ color: T.muted, fontSize: 12 }}>Admin</button>}>
       {adminPrompt && (
         <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,.7)', zIndex: 60 }} className="flex items-center justify-center px-4">
           <div style={{ background: T.panel, border: `2px solid ${T.gold}`, borderRadius: 12, padding: 18, width: 300 }}>
@@ -258,7 +258,7 @@ function Shell({ children, right, beta, kicker, subtitle }) {
           <div>
             <div style={{ color: T.muted, fontSize: 12, letterSpacing: 2, textTransform: 'uppercase' }}>{kicker || '🏈 Sun Jan 31 · two championship games · one entry'}</div>
             <h1 style={{ fontFamily: "'Bungee', 'Lilita One', Impact, Haettenschweiler, sans-serif", fontSize: 'clamp(25px, 7.2vw, 46px)', letterSpacing: 1, color: T.gold, lineHeight: 1.05, textTransform: 'uppercase', marginTop: 4 }}>Boxes of Beef<br /><span style={{ color: T.red, textShadow: '0 0 1px #000' }}>Championship Week</span></h1>
-            <div className="xm-minute" style={{ display: 'inline-block', marginTop: 10, fontFamily: "'Bungee', 'Lilita One', Impact, sans-serif", fontSize: 'clamp(16px, 4.6vw, 24px)', letterSpacing: 1, color: '#10190F', background: T.gold, border: '3px solid #10190F', boxShadow: `0 0 0 2px ${T.gold}, 0 0 18px rgba(235,194,90,.65)`, borderRadius: 10, padding: '4px 14px', textTransform: 'uppercase', transform: 'rotate(-2deg)' }}>⏱ Minute Box Pool!</div>
+            <div className="xm-minute" style={{ display: 'inline-block', marginTop: 10, fontFamily: "'Bungee', 'Lilita One', Impact, sans-serif", fontSize: 'clamp(16px, 4.6vw, 24px)', letterSpacing: 1, color: '#10190F', background: T.gold, border: '3px solid #10190F', boxShadow: `0 0 0 2px ${T.gold}, 0 0 18px rgba(235,194,90,.65)`, borderRadius: 10, padding: '4px 14px', textTransform: 'uppercase', transform: 'rotate(-2deg)' }}>⏱ Minute Pool + 🔥 Score-Change Pool!</div>
             <div style={{ color: T.cream, marginTop: 8, fontSize: 14, opacity: 0.9 }}>{subtitle || 'AFC Championship · NFC Championship'}</div>
             <div style={{ color: T.gold, marginTop: 6, fontSize: 13, fontWeight: 800 }}>🥩 A Grade A Beef Pools special · $30 a box covers both games</div>
           </div>
@@ -347,7 +347,7 @@ function Flames({ blue }) {
 }
 
 // A money bag with the winner's full name on it and what they've won underneath. The person on the clock gets blue flames.
-function MoneyBag({ name, amount, minutes, onClock }) {
+function MoneyBag({ name, amount, minutes, onClock, unit = 'min' }) {
   const parts = String(name || '').trim().split(/\s+/);
   const lines = parts.length > 2 ? [parts.slice(0, Math.ceil(parts.length / 2)).join(' '), parts.slice(Math.ceil(parts.length / 2)).join(' ')] : parts;
   const longest = Math.max(...lines.map(l => l.length), 1);
@@ -367,7 +367,7 @@ function MoneyBag({ name, amount, minutes, onClock }) {
         </svg>
       </div>
       <div style={{ fontFamily: "'Bungee', Impact, sans-serif", fontSize: 18, color: onClock ? '#8FD3FF' : T.gold, textShadow: onClock ? '0 0 10px #2F8CFF' : '0 0 6px rgba(235,194,90,.5)', marginTop: 2 }}>{B.money(amount)}</div>
-      <div style={{ color: T.muted, fontSize: 11 }}>{onClock ? '🔵 on the clock · ' : ''}{minutes} min{minutes === 1 ? '' : 's'}</div>
+      <div style={{ color: T.muted, fontSize: 11 }}>{onClock ? '🔵 on the clock · ' : ''}{minutes} {unit}{minutes === 1 ? '' : 's'}</div>
     </div>
   );
 }
@@ -380,6 +380,7 @@ function GameTabs({ games, states, gid, setGid }) {
         return (
           <button key={g.id} onClick={() => setGid(g.id)} style={{ textAlign: 'center', background: on ? T.panel2 : T.panel, border: `2px solid ${on ? T.gold : T.line}`, borderRadius: 10, padding: '8px 4px' }}>
             <div style={{ fontWeight: 800, fontSize: 13 }}>{g.tbd ? g.short : (g.short || `${g.away} @ ${g.home}`)}</div>
+            <div style={{ fontSize: 10.5, fontWeight: 800, color: g.mode === 'change' ? '#FFB020' : T.gold, letterSpacing: 0.3 }}>{g.mode === 'change' ? '🔥 SCORE-CHANGE POOL' : '⏱ MINUTE POOL'}</div>
             <div style={{ color: gs?.state === 'in' ? T.blue : T.muted, fontSize: 11 }}>{gs && gs.state !== 'pre' ? `${gs.away.score}–${gs.home.score} · ${fmtStatus(g, gs)}` : g.when.replace(/^[A-Za-z]{3} (Jan|Dec) \d+ · /, '')}</div>
           </button>
         );
@@ -392,7 +393,11 @@ function GamePanel({ state, games, game, me, onCell, adminAssign }) {
   const gs = games[game.id];
   const settled = useMemo(() => B.settleGame(state, gs, game.id), [state, gs, game.id]);
   const live = B.liveSquare(state, gs, game.id);
-  const perMin = B.minuteAmount(state);
+  const isChange = B.gameMode(state, game.id) === 'change';
+  const nChanges = B.changesFor(gs).length;
+  const perMin = isChange ? B.changeAmount(state, gs) : B.minuteAmount(state); // what ONE payout is worth in this game
+  const potNow = B.pots(state).perGame;
+  const unit = isChange ? 'score' : 'min';
   const [showAll, setShowAll] = useState(false);
   const winMap = {}; settled.forEach(p => { if (p.square != null) (winMap[p.square] = winMap[p.square] || []).push(p.label); });
   const tally = {}; settled.forEach(p => { if (p.ownerId) tally[p.ownerId] = (tally[p.ownerId] || 0) + 1; });
@@ -404,7 +409,7 @@ function GamePanel({ state, games, game, me, onCell, adminAssign }) {
   const ax = B.axesFor(state.axes, game.id);
   const line = (side) => { const l = gs?.[side]?.lines || []; return [0, 1, 2, 3].map(i => (l[i] == null ? '–' : l[i])).concat(l.length > 4 ? [l.slice(4).reduce((s, x) => s + x, 0)] : []); };
   return (
-    <Panel title={game.label} sub={gs && gs.state !== 'pre' ? `${game.when} · ${fmtStatus(game, gs)}` : game.when}>
+    <Panel title={game.label} sub={`${isChange ? '🔥 Score-change pool' : '⏱ Minute pool'} · ${gs && gs.state !== 'pre' ? `${game.when} · ${fmtStatus(game, gs)}` : game.when}`}>
       {/* scoreboard */}
       <div style={{ overflowX: 'auto', marginBottom: 10 }}>
         <table style={{ width: '100%', fontSize: 13, borderCollapse: 'collapse' }}>
@@ -423,7 +428,7 @@ function GamePanel({ state, games, game, me, onCell, adminAssign }) {
 
       {gs?.state === 'in' && (
         <div style={{ textAlign: 'center', margin: '0 0 10px', padding: '8px 10px', borderRadius: 12, background: 'linear-gradient(180deg, rgba(255,120,0,.22), rgba(255,200,0,.07))', border: '2px solid #FF8A1F', boxShadow: '0 0 16px rgba(255,120,0,.45)' }}>
-          <div style={{ fontFamily: "'Bungee', Impact, sans-serif", color: '#FFD23F', fontSize: 'clamp(13px, 3.8vw, 17px)', letterSpacing: 0.5 }}>🔥 Currently on the clock!:</div>
+          <div style={{ fontFamily: "'Bungee', Impact, sans-serif", color: '#FFD23F', fontSize: 'clamp(13px, 3.8vw, 17px)', letterSpacing: 0.5 }}>{isChange ? '🔥 Current score — this box:' : '🔥 Currently on the clock!:'}</div>
           <div style={{ fontFamily: "'Bungee', Impact, sans-serif", color: T.cream, fontSize: 'clamp(20px, 6vw, 30px)', lineHeight: 1.15, textShadow: '0 0 12px rgba(255,140,0,.8)' }}>
             {live == null ? <span style={{ fontSize: 14, color: T.muted }}>numbers not revealed yet</span> : liveOwner ? nameOf(liveOwner) : <span style={{ color: T.muted }}>nobody — empty box</span>}
           </div>
@@ -466,27 +471,37 @@ function GamePanel({ state, games, game, me, onCell, adminAssign }) {
         ))}
       </div>
       <div style={{ color: T.muted, fontSize: 11, marginTop: 6 }}>
-        <b style={{ color: '#C79BFF', textShadow: '0 0 6px #B26BFF' }}>glowing purple initials = your boxes</b> (everyone else’s are plain black) · <span style={{ color: T.cream }}>▢</span> square that has won at least one minute (badge = how many) · <span style={{ color: T.green }}>■</span> ✨ a winning square that's yours {gs?.state === 'in' && <>🔥 flaming box = on the clock right now (not final)</>} · tap a square to see who has it
+        <b style={{ color: '#C79BFF', textShadow: '0 0 6px #B26BFF' }}>glowing purple initials = your boxes</b> (everyone else’s are plain black) · <span style={{ color: T.cream }}>▢</span> square that has won at least once (badge = how many payouts) · <span style={{ color: T.green }}>■</span> ✨ a winning square that's yours {gs?.state === 'in' && <>🔥 flaming box = on the clock right now (not final)</>} · tap a square to see who has it
       </div>
 
       {/* minute-by-minute payouts for this game */}
       <div className="mt-3" style={{ fontSize: 13 }}>
         <div style={{ borderTop: `1px solid ${T.line}`, padding: '6px 0' }}>
-          <div style={{ textAlign: 'center', padding: '8px 6px', marginBottom: 4, borderRadius: 12, background: 'rgba(235,194,90,.10)', border: `2px solid ${T.gold}`, boxShadow: '0 0 14px rgba(235,194,90,.35)' }}>
-            <span style={{ fontFamily: "'Bungee', 'Lilita One', Impact, sans-serif", color: T.gold, fontSize: 'clamp(24px, 7vw, 34px)', animation: 'xm-glowtxt 2.2s ease-in-out infinite' }}>{B.money(perMin)}</span>
-            <span style={{ fontFamily: "'Bungee', 'Lilita One', Impact, sans-serif", color: T.cream, fontSize: 'clamp(13px, 3.8vw, 17px)', marginLeft: 8, textTransform: 'uppercase' }}>every game minute</span>
-          </div>
-          <span style={{ color: T.muted, fontSize: 12 }}>{settled.length} of {B.MINUTES} minutes decided · {B.money(settled.length * perMin)} paid out so far</span>
+          {isChange ? (
+            <div style={{ textAlign: 'center', padding: '8px 6px', marginBottom: 4, borderRadius: 12, background: 'rgba(255,140,0,.10)', border: `2px solid #FF8A1F`, boxShadow: '0 0 14px rgba(255,120,0,.4)' }}>
+              <div style={{ fontFamily: "'Bungee', 'Lilita One', Impact, sans-serif", color: T.cream, fontSize: 'clamp(12px, 3.6vw, 15px)', textTransform: 'uppercase' }}>🔥 Every score change pays</div>
+              <div style={{ fontFamily: "'Bungee', 'Lilita One', Impact, sans-serif", color: '#FFB020', fontSize: 'clamp(30px, 9vw, 44px)', lineHeight: 1.1, animation: 'xm-glowtxt 2.2s ease-in-out infinite' }}>{nChanges ? B.money(perMin) : B.money(potNow)}</div>
+              <div style={{ color: T.muted, fontSize: 12 }}>{nChanges ? `${B.money(potNow)} pot ÷ ${nChanges} score change${nChanges === 1 ? '' : 's'} so far` : 'the whole pot is split across all the score changes in the game'}</div>
+            </div>
+          ) : (
+            <div style={{ textAlign: 'center', padding: '8px 6px', marginBottom: 4, borderRadius: 12, background: 'rgba(235,194,90,.10)', border: `2px solid ${T.gold}`, boxShadow: '0 0 14px rgba(235,194,90,.35)' }}>
+              <span style={{ fontFamily: "'Bungee', 'Lilita One', Impact, sans-serif", color: T.gold, fontSize: 'clamp(24px, 7vw, 34px)', animation: 'xm-glowtxt 2.2s ease-in-out infinite' }}>{B.money(perMin)}</span>
+              <span style={{ fontFamily: "'Bungee', 'Lilita One', Impact, sans-serif", color: T.cream, fontSize: 'clamp(13px, 3.8vw, 17px)', marginLeft: 8, textTransform: 'uppercase' }}>every game minute</span>
+            </div>
+          )}
+          <span style={{ color: T.muted, fontSize: 12 }}>{isChange
+            ? (gs?.state === 'post' ? `Final: ${nChanges} score changes · ${B.money(potNow)} paid out in all` : `${nChanges} score change${nChanges === 1 ? '' : 's'} so far · the amount per change drops as more scoring happens and is final when the game ends`)
+            : `${settled.length} of ${B.MINUTES} minutes decided · ${B.money(settled.length * perMin)} paid out so far`}</span>
         </div>
         {settled.length > 0 && (
           <div style={{ borderTop: `1px solid ${T.line}`, padding: '6px 0' }}>
             <div className="flex items-center justify-between" style={{ marginBottom: 2 }}>
-              <span style={{ color: T.muted, fontSize: 12 }}>{showAll ? 'Every minute so far (newest first)' : 'Latest minutes'}</span>
+              <span style={{ color: T.muted, fontSize: 12 }}>{isChange ? (showAll ? 'Every score change (newest first)' : 'Latest score changes') : (showAll ? 'Every minute so far (newest first)' : 'Latest minutes')}</span>
               {settled.length > 6 && <button onClick={() => setShowAll(v => !v)} style={{ color: T.gold, fontSize: 12, fontWeight: 800 }}>{showAll ? 'Show fewer' : `Show all ${settled.length}`}</button>}
             </div>
             {[...settled].reverse().slice(0, showAll ? 60 : 6).map(s => (
               <div key={s.idx} className="flex items-center justify-between gap-2" style={{ padding: '2px 0', fontSize: 12.5 }}>
-                <span style={{ color: T.muted, whiteSpace: 'nowrap' }}>{s.label} · {game.away} {s.away}–{game.home} {s.home}</span>
+                <span style={{ color: T.muted }}>{s.label} · {game.away} {s.away}–{game.home} {s.home}</span>
                 <span style={{ textAlign: 'right' }}>{s.square == null ? <span style={{ color: T.muted }}>numbers not revealed yet</span>
                   : s.ownerId ? <b style={{ color: T.gold }}>{nameOf(s.ownerId)}</b> : <span style={{ color: T.muted }}>empty box</span>}</span>
               </div>
@@ -495,13 +510,14 @@ function GamePanel({ state, games, game, me, onCell, adminAssign }) {
         )}
         {bagIds.length > 0 && (
           <div style={{ borderTop: `1px solid ${T.line}`, padding: '10px 0 4px' }}>
-            <div style={{ fontFamily: "'Bungee', Impact, sans-serif", color: T.gold, fontSize: 14, marginBottom: 6, textAlign: 'center' }}>💰 Money bags — what everyone has won in this game</div>
+            <div style={{ fontFamily: "'Bungee', Impact, sans-serif", color: T.gold, fontSize: 14, marginBottom: 2, textAlign: 'center' }}>💰 Money bags — what everyone has won in this game</div>
+            {isChange && gs?.state !== 'post' && <div style={{ color: T.muted, fontSize: 11.5, textAlign: 'center', marginBottom: 6 }}>Amounts change as the game goes — the pot is shared across every score change — and are final at the end.</div>}
             <div className="flex flex-wrap justify-center" style={{ gap: '6px 8px' }}>
-              {bagIds.map(id => <MoneyBag key={id} name={nameOf(id)} amount={(tally[id] || 0) * perMin} minutes={tally[id] || 0} onClock={id === liveOwner} />)}
+              {bagIds.map(id => <MoneyBag key={id} name={nameOf(id)} amount={(tally[id] || 0) * perMin} minutes={tally[id] || 0} unit={unit} onClock={id === liveOwner} />)}
             </div>
           </div>
         )}
-        {settled.length === 0 && <div style={{ borderTop: `1px solid ${T.line}`, padding: '6px 0', color: T.muted }}>No minutes decided yet — the first one pays out when the clock hits 14:00 in the 1st quarter.</div>}
+        {settled.length === 0 && <div style={{ borderTop: `1px solid ${T.line}`, padding: '6px 0', color: T.muted }}>{isChange ? 'No score changes yet — the first one pays the box that matches the new score (0–0 doesn’t pay).' : 'No minutes decided yet — the first one pays out when the clock hits 14:00 in the 1st quarter.'}</div>}
       </div>
     </Panel>
   );
@@ -509,6 +525,7 @@ function GamePanel({ state, games, game, me, onCell, adminAssign }) {
 
 function Money({ state, games }) {
   const pot = B.pots(state); const c = state.config; const perMin = B.minuteAmount(state);
+  const fullPot = 100 * c.perGamePerEntry - c.siteFeePerGame; const potShown = pot.boxes ? pot.perGame : fullPot;
   const win = B.winnings(state, games);
   const top = Object.entries(win).sort((a, b) => b[1] - a[1]);
   return (
@@ -522,15 +539,29 @@ function Money({ state, games }) {
           </tbody>
         </table>
       </Panel>
-      <Panel title="Each game's pot" sub={`${B.money(pot.perGame)} per game after the ${B.money(pot.fee)} site fee — split into 60 one-minute prizes`}>
+      <Panel title="Game 1 — the minute pool" sub={`${B.money(pot.perGame)} per game after the ${B.money(pot.fee)} site fee — split into 60 one-minute prizes`}>
         <div style={{ textAlign: 'center', margin: '8px 0 10px', padding: '16px 10px', borderRadius: 14, background: 'linear-gradient(180deg, rgba(235,194,90,.20), rgba(235,194,90,.06))', border: `3px solid ${T.gold}`, boxShadow: '0 0 22px rgba(235,194,90,.45), inset 0 0 18px rgba(235,194,90,.12)' }}>
           <div style={{ fontFamily: "'Bungee', 'Lilita One', Impact, sans-serif", color: T.cream, fontSize: 'clamp(15px, 4.4vw, 20px)', letterSpacing: 1, textTransform: 'uppercase' }}>⏱ Every game minute pays</div>
-          <div style={{ fontFamily: "'Bungee', 'Lilita One', Impact, sans-serif", color: T.gold, fontSize: 'clamp(44px, 14vw, 72px)', lineHeight: 1.05, margin: '4px 0', animation: 'xm-glowtxt 2.2s ease-in-out infinite' }}>{pot.boxes ? B.money(perMin) : B.money((100 * c.perGamePerEntry - c.siteFeePerGame) / 60)}</div>
+          <div style={{ fontFamily: "'Bungee', 'Lilita One', Impact, sans-serif", color: T.gold, fontSize: 'clamp(44px, 14vw, 72px)', lineHeight: 1.05, margin: '4px 0', animation: 'xm-glowtxt 2.2s ease-in-out infinite' }}>{pot.boxes ? B.money(perMin) : B.money(fullPot / 60)}</div>
           <div style={{ color: T.muted, fontSize: 12.5 }}>{pot.boxes ? `with ${pot.boxes} ${pot.boxes === 1 ? 'box' : 'boxes'} taken — goes up as more boxes are picked` : 'if all 100 boxes are taken — it’s based on the boxes picked'}</div>
         </div>
-        <div style={{ color: T.muted, fontSize: 12, marginTop: 4 }}>{B.money(pot.perGame)} ÷ 60 minutes. Two games × 60 minutes = 120 winning squares, and the same box can win minute after minute while the score doesn’t change. The pot (and so each minute) grows as people pick more boxes.</div>
+        <div style={{ color: T.muted, fontSize: 12, marginTop: 4 }}>{B.money(pot.perGame)} ÷ 60 minutes = 60 winning boxes, and the same box can win minute after minute while the score doesn’t change.</div>
       </Panel>
-      <Panel title="Winnings so far">
+      <Panel title="Game 2 — the score-change pool" sub={`${B.money(pot.perGame)} per game after the ${B.money(pot.fee)} site fee — split across every score change`}>
+        <div style={{ textAlign: 'center', margin: '8px 0 10px', padding: '16px 10px', borderRadius: 14, background: 'linear-gradient(180deg, rgba(255,140,0,.22), rgba(255,140,0,.06))', border: '3px solid #FF8A1F', boxShadow: '0 0 22px rgba(255,120,0,.45), inset 0 0 18px rgba(255,140,0,.12)' }}>
+          <div style={{ fontFamily: "'Bungee', 'Lilita One', Impact, sans-serif", color: T.cream, fontSize: 'clamp(15px, 4.4vw, 20px)', letterSpacing: 1, textTransform: 'uppercase' }}>🔥 Every score change pays</div>
+          <div style={{ fontFamily: "'Bungee', 'Lilita One', Impact, sans-serif", color: '#FFB020', fontSize: 'clamp(30px, 9vw, 46px)', lineHeight: 1.1, margin: '4px 0', animation: 'xm-glowtxt 2.2s ease-in-out infinite' }}>{B.money(potShown)} ÷ score changes</div>
+          <div style={{ color: T.muted, fontSize: 12.5 }}>The pot is capped — it never grows with scoring. Fewer scores means a bigger payout for each one.</div>
+        </div>
+        <table style={{ width: '100%', fontSize: 13, borderCollapse: 'collapse' }}>
+          <thead><tr style={{ color: T.muted, fontSize: 11 }}><th align="left">If the game has…</th><th align="right">each score change pays</th></tr></thead>
+          <tbody>
+            {[4, 6, 8, 10, 12, 15].map(n => <tr key={n} style={{ borderTop: `1px solid ${T.line}` }}><td style={{ padding: '4px 0' }}>{n} score changes</td><td align="right"><b style={{ color: '#FFB020' }}>{B.money(potShown / n)}</b></td></tr>)}
+          </tbody>
+        </table>
+        <div style={{ color: T.muted, fontSize: 12, marginTop: 6 }}>{pot.boxes ? `Based on the ${B.money(pot.perGame)} pot with ${pot.boxes} ${pot.boxes === 1 ? 'box' : 'boxes'} taken.` : `Shown for a full 100-box pot (${B.money(fullPot)}).`} The amount per change is final once the game ends.</div>
+      </Panel>
+      <Panel title="Winnings so far" sub="Score-change winnings can still shift until that game ends, because the pot is shared across every score change.">
         {top.length === 0 ? <div style={{ color: T.muted, fontSize: 14 }}>Nobody has won anything yet.</div> : top.map(([id, v]) => (
           <div key={id} className="flex justify-between" style={{ padding: '4px 0', fontSize: 14 }}><span>{state.entries.find(e => e.id === id)?.name}</span><b style={{ color: T.gold }}>{B.money(v)}</b></div>
         ))}
@@ -564,11 +595,13 @@ function Rules({ state }) {
       <Item h={`${B.money(c.entryFee)} per box, both games`}>Each box costs {B.money(c.entryFee)}, and one box is in both championship games — {c.games.some(g => g.tbd) ? 'the AFC and NFC Championship games on Sunday, January 31 (the matchups are set once the divisional round finishes)' : c.games.map(g => `${g.label} (${g.when})`).join(' and ')}. {B.money(c.perGamePerEntry)} per game goes into each game’s pot, less a {B.money(c.siteFeePerGame)} per-game site fee. One box is {B.money(c.entryFee)}, two boxes are {B.money(c.entryFee * 2)}, three are {B.money(c.entryFee * 3)}, and so on.</Item>
       <Item h="Your boxes">Pick as many boxes as you like on the 10×10 grid. You hold the same boxes in both games. Until picking closes you can give a box back and take a different one — what you owe is always {B.money(c.entryFee)} × the boxes you hold.</Item>
       <Item h="The numbers">The 0–9 numbers stay hidden while people pick. When picking closes, the commissioner locks the grid and the digits are drawn at random for the columns and the rows — a separate draw for each game, so every game has its own numbers — then revealed to everyone before the first kickoff. After that nobody can change anything. The home team is across the top and the away team is down the side.</Item>
-      <Item h="Winning — a prize every minute">Each game is split into 60 one-minute prizes: the clock marks 14:00, 13:00, 12:00 … all the way down to 0:00 in each of the 4 quarters. At each mark, take the last digit of each team’s score at that moment — where that row and column meet is the winning box for that minute. (Example: the score is 14–7 at the 11:00 mark → the 4 and 7 box wins that minute.)</Item>
-      <Item h="Winning several minutes in a row">The score often stays the same for several minutes, so one box can win a bunch of minutes in a row. Overtime doesn’t count — the 60 regulation minutes get the whole pot.</Item>
-      <Item h="The pot">Each game takes in {B.money(c.perGamePerEntry)} × the number of boxes taken, and {B.money(c.siteFeePerGame)} per game comes off the top as the site fee. The rest is split evenly across the 60 minutes. For example, all 100 boxes = {B.money(100 * c.perGamePerEntry)} in, {B.money(100 * c.perGamePerEntry - c.siteFeePerGame)} to winners per game, which is {B.money((100 * c.perGamePerEntry - c.siteFeePerGame) / 60)} every minute. With 40 boxes it’s {B.money((40 * c.perGamePerEntry - c.siteFeePerGame) / 60)} a minute.</Item>
-      <Item h="Empty boxes">Boxes nobody takes aren't in the pot. If an empty box wins a minute, the organizer decides what happens to that prize.</Item>
-      <Item h="Scores">Scores and the minute-by-minute results update on their own during the games, from ESPN’s play-by-play. If a score is ever wrong at a particular minute, the commissioner can correct it.</Item>
+      <Item h="Two games, two ways to win">Game 1 (the first kickoff) is a <b>minute pool</b>. Game 2 is a <b>score-change pool</b>. You hold the same boxes in both.</Item>
+      <Item h="Game 1 — a prize every minute">The game is split into 60 one-minute prizes: the clock marks 14:00, 13:00, 12:00 … all the way down to 0:00 in each of the 4 quarters. At each mark, take the last digit of each team’s score at that moment — where that row and column meet is the winning box for that minute. (Example: the score is 14–7 at the 11:00 mark → the 4 and 7 box wins that minute.) The score often stays the same for several minutes, so one box can win a bunch of minutes in a row. Overtime doesn’t count — the 60 regulation minutes get the whole pot.</Item>
+      <Item h="Game 2 — a prize every score change">Every time the score changes — touchdown, extra point, field goal, 2-point try, safety — the box matching the <b>new</b> score wins a payout. (Example: a field goal makes it 3–0 → the 3 and 0 box wins. Then a touchdown makes it 3–6 → the 3 and 6 box wins. Then the extra point makes it 3–7 → the 3 and 7 box wins.) The game starting at 0–0 doesn’t pay, and overtime scores count.</Item>
+      <Item h="How much a score change pays">The game’s whole prize pot is split evenly across however many score changes the game ends up with. Fewer scores means a bigger payout for each one, and a high-scoring game means smaller payouts — but the pot never grows. During the game the amounts change as the scoring adds up, and they are final when the game ends.</Item>
+      <Item h="The pot">Each game takes in {B.money(c.perGamePerEntry)} × the number of boxes taken, and {B.money(c.siteFeePerGame)} per game comes off the top as the site fee. The rest is that game’s prize pot. For example, all 100 boxes = {B.money(100 * c.perGamePerEntry)} in, {B.money(100 * c.perGamePerEntry - c.siteFeePerGame)} to winners per game. In the minute pool that’s {B.money((100 * c.perGamePerEntry - c.siteFeePerGame) / 60)} every minute; in the score-change pool, with 8 score changes, it would be {B.money((100 * c.perGamePerEntry - c.siteFeePerGame) / 8)} each.</Item>
+      <Item h="Empty boxes">Boxes nobody takes aren't in the pot. If an empty box wins a payout, the organizer decides what happens to that prize.</Item>
+      <Item h="Scores">Scores, minutes and score changes update on their own during the games, from ESPN’s play-by-play. If something is ever wrong, the commissioner can correct it.</Item>
     </Panel>
   );
 }
@@ -640,14 +673,14 @@ function AdminPanel({ state, games, adminHash, run, busy, assignTo, setAssignTo,
   return (
     <div className="space-y-3">
       {beta && (
-        <Panel title="Practice games" sub="The beta pool plays 2 random real NFL games from whatever day you choose. Picking new games clears the numbers (entries and squares stay).">
+        <Panel title="Practice games" sub="The practice pool plays real NFL games from whatever day you choose: the first game is the minute pool and the second is the score-change pool. If that day has only ONE game, the same game is played both ways. Picking new games clears the numbers (entries and squares stay).">
           <div className="flex items-end gap-2 flex-wrap">
             <label style={{ fontSize: 12, color: T.muted }}>Game day (YYYYMMDD)<input value={gdate} onChange={e => setGdate(e.target.value)} inputMode="numeric" style={{ ...inputStyle, width: 130 }} /></label>
-            <Btn small disabled={busy} onClick={() => act('adminPickGames', { date: gdate }, 'Picked 2 random games.')}>🎲 Pick 2 random games</Btn>
+            <Btn small disabled={busy} onClick={() => act('adminPickGames', { date: gdate }, 'Practice games picked.')}>🎲 Pick practice games</Btn>
             <Btn small kind="gold" disabled={busy || state.axesDrawn} onClick={() => act('adminAddTestPeople', { count: 19, boxes: 5 }, 'Added 19 test people with 5 boxes each.')}>👥 Add 19 test people (5 boxes each)</Btn>
             <Btn small kind="red" disabled={busy} onClick={() => { if (window.confirm('Wipe ALL practice entries, squares and numbers?')) act('adminResetBeta', {}, 'Practice pool reset.'); }}>Reset practice pool</Btn>
           </div>
-          <div style={{ color: T.muted, fontSize: 12, marginTop: 6 }}>{c.games.length ? `Playing: ${c.games.map(g => `${g.label} (${g.when})`).join('  ·  ')}` : 'No games picked yet.'}</div>
+          <div style={{ color: T.muted, fontSize: 12, marginTop: 6 }}>{c.games.length ? `Playing: ${c.games.map(g => `${g.mode === 'change' ? '🔥 score-change' : '⏱ minute'}: ${g.label} (${g.when})`).join('  ·  ')}` : 'No games picked yet.'}</div>
         </Panel>
       )}
       {!beta && (
@@ -737,6 +770,34 @@ function MarkFix({ game, gs, act, busy }) {
   );
 }
 
+// Score-change pool corrections: take out a score change ESPN got wrong, or add one it missed.
+function ChangeFix({ game, gs, act, busy }) {
+  const [a, setA] = useState('');
+  const [h, setH] = useState('');
+  const list = B.changesFor(gs);
+  const removed = gs?.fix?.chg?.remove || [];
+  const added = new Set((gs?.fix?.chg?.add || []).map(x => `${x[0]}-${x[1]}`));
+  return (
+    <div style={{ borderTop: `1px dashed ${T.line}`, paddingTop: 8 }}>
+      <div style={{ color: T.muted, fontSize: 12, marginBottom: 4 }}>Score changes counted so far (from ESPN). Remove one that’s wrong, or add one that’s missing.</div>
+      {list.length === 0 && <div style={{ color: T.muted, fontSize: 12 }}>None yet.</div>}
+      {list.map((c, i) => (
+        <div key={`${c.a}-${c.h}`} className="flex items-center justify-between" style={{ fontSize: 12.5, padding: '2px 0' }}>
+          <span>#{i + 1} · {game.away} {c.a}–{game.home} {c.h}{c.p ? ` · ${B.periodLabel(c.p)} ${c.c || ''}` : ''}{added.has(`${c.a}-${c.h}`) ? ' (added by you)' : ''}</span>
+          <button disabled={busy} onClick={() => act('adminSetChange', { gameId: game.id, op: added.has(`${c.a}-${c.h}`) ? 'restore' : 'remove', away: c.a, home: c.h }, 'Removed.')} style={{ color: '#FF8A80', fontWeight: 800, fontSize: 12 }}>✕ remove</button>
+        </div>
+      ))}
+      {removed.length > 0 && <div style={{ color: T.muted, fontSize: 12, marginTop: 4 }}>Removed by you: {removed.map(k => <button key={k} disabled={busy} onClick={() => { const [x, y] = k.split('-'); act('adminSetChange', { gameId: game.id, op: 'restore', away: x, home: y }, 'Put back.'); }} style={{ color: T.gold, marginRight: 8, textDecoration: 'underline' }}>{k.replace('-', '–')} (put back)</button>)}</div>}
+      <div className="flex items-center gap-1 flex-wrap" style={{ marginTop: 6 }}>
+        <span style={{ fontSize: 12, color: T.muted }}>Add a change — new score:</span>
+        <input value={a} onChange={e => setA(e.target.value)} placeholder={game.away} inputMode="numeric" style={{ ...inputStyle, width: 56 }} />
+        <input value={h} onChange={e => setH(e.target.value)} placeholder={game.home} inputMode="numeric" style={{ ...inputStyle, width: 56 }} />
+        <Btn small disabled={busy || a === '' || h === ''} onClick={() => act('adminSetChange', { gameId: game.id, op: 'add', away: a, home: h }, 'Score change added.')}>Add</Btn>
+      </div>
+    </div>
+  );
+}
+
 function ScoreFix({ game, gs, act, busy }) {
   const [open, setOpen] = useState(false);
   const mk = (side) => Array.from({ length: 5 }, (_, i) => (gs?.[side]?.lines?.[i] ?? ''));
@@ -758,7 +819,7 @@ function ScoreFix({ game, gs, act, busy }) {
             <select value={st} onChange={e => setSt(e.target.value)} style={{ ...inputStyle, width: 'auto' }}><option value="pre">Not started</option><option value="in">In progress</option><option value="post">Final</option></select>
             {st === 'in' && <label style={{ fontSize: 12, color: T.muted }}>Quarter <input value={period} onChange={e => setPeriod(e.target.value)} inputMode="numeric" style={{ ...inputStyle, width: 50, display: 'inline-block' }} /></label>}
           </div>
-          <MarkFix game={game} gs={gs} act={act} busy={busy} />
+          {game.mode === 'change' ? <ChangeFix game={game} gs={gs} act={act} busy={busy} /> : <MarkFix game={game} gs={gs} act={act} busy={busy} />}
           <div className="flex gap-2">
             <Btn small disabled={busy} onClick={() => act('adminSetScore', { gameId: game.id, state: st, period, away: nums(away), home: nums(home) }, 'Score saved (manual — ESPN will no longer overwrite it).')}>Save score</Btn>
             {gs?.manual && <Btn small kind="ghost" disabled={busy} onClick={() => act('adminSetScore', { gameId: game.id, clear: true }, 'Back to automatic scores.')}>Back to automatic</Btn>}

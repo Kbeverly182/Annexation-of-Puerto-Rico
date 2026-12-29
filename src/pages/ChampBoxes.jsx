@@ -204,9 +204,9 @@ const THEME_CSS = `
 @keyframes xm-clashR { 0%,55%,100% { transform: translateX(14px) rotate(3deg); } 70% { transform: translateX(-8px) rotate(-4deg); } 80% { transform: translateX(4px) rotate(1deg); } }
 @keyframes xm-spark2 { 0%,62%,100% { opacity: 0; transform: scale(.3); } 70% { opacity: 1; transform: scale(1.25); } 85% { opacity: 0; transform: scale(1.6); } }
 .xm-clashL { animation: xm-clashL 2.4s ease-in-out infinite; } .xm-clashR { animation: xm-clashR 2.4s ease-in-out infinite; } .xm-spark2 { animation: xm-spark2 2.4s ease-in-out infinite; }
-@keyframes xm-burn { 0% { border-color: #FFD23F; box-shadow: 0 0 5px 1px #FF7A00, 0 0 12px 3px rgba(255,190,0,.75), inset 0 0 5px rgba(255,120,0,.8); } 100% { border-color: #FF4A00; box-shadow: 0 0 9px 3px #FF4A00, 0 0 20px 6px rgba(255,140,0,.65), inset 0 0 9px rgba(255,200,0,.7); } }
+@keyframes xm-burn { 0% { border-color: #FFD23F; box-shadow: 0 0 4px 1px #FF7A00, 0 0 10px 3px rgba(255,170,0,.85), 0 -3px 9px 1px rgba(255,90,0,.8); } 33% { border-color: #FF7A1A; box-shadow: 0 0 7px 2px #FF4A00, 0 0 15px 4px rgba(255,120,0,.8), 0 -5px 12px 2px rgba(255,200,0,.7); } 66% { border-color: #FFC21F; box-shadow: 0 0 5px 1px #FF9A00, 0 0 12px 5px rgba(255,80,0,.75), 0 -4px 10px 2px rgba(255,60,0,.8); } 100% { border-color: #FF4A00; box-shadow: 0 0 9px 3px #FF3A00, 0 0 19px 6px rgba(255,140,0,.7), 0 -6px 13px 2px rgba(255,220,60,.75); } }
 @keyframes xm-flick { 0% { transform: translateY(0) scale(1,1) rotate(-4deg); opacity: .95; } 50% { transform: translateY(-3px) scale(1.1,1.35) rotate(4deg); opacity: 1; } 100% { transform: translateY(0) scale(.95,1.1) rotate(-2deg); opacity: .9; } }
-@keyframes xm-bluebag { 0%,100% { filter: drop-shadow(0 0 5px #35A7FF) drop-shadow(0 0 12px #1E78FF); } 50% { filter: drop-shadow(0 0 10px #8FD3FF) drop-shadow(0 0 24px #2F8CFF); } }
+@keyframes xm-bluebag { 0% { filter: drop-shadow(0 0 4px #1E78FF) drop-shadow(0 0 10px #35A7FF) drop-shadow(0 -4px 8px #7FD0FF); } 25% { filter: drop-shadow(0 0 7px #2F8CFF) drop-shadow(0 0 16px #1E5CFF) drop-shadow(0 -7px 12px #A6E3FF); } 50% { filter: drop-shadow(0 0 5px #1E78FF) drop-shadow(0 0 13px #4FB6FF) drop-shadow(0 -5px 9px #5CC2FF); } 75% { filter: drop-shadow(0 0 8px #2F8CFF) drop-shadow(0 0 20px #1E5CFF) drop-shadow(0 -8px 13px #B9ECFF); } 100% { filter: drop-shadow(0 0 4px #1E78FF) drop-shadow(0 0 11px #35A7FF) drop-shadow(0 -4px 8px #7FD0FF); } }
 @keyframes xm-minute { 0%,100% { transform: rotate(-2deg) scale(1); } 50% { transform: rotate(-2deg) scale(1.05); } }
 .xm-minute { animation: xm-minute 2.2s ease-in-out infinite; }
 @keyframes xm-glowtxt { 0%,100% { text-shadow: 0 0 8px rgba(235,194,90,.55), 0 0 22px rgba(235,194,90,.35); } 50% { text-shadow: 0 0 14px rgba(255,225,130,.95), 0 0 36px rgba(235,194,90,.7); } }
@@ -353,9 +353,8 @@ function MoneyBag({ name, amount, minutes, onClock }) {
   const longest = Math.max(...lines.map(l => l.length), 1);
   const fs = Math.max(8.5, Math.min(16, 78 / (longest * 0.62)));
   return (
-    <div style={{ position: 'relative', width: 112, textAlign: 'center', paddingTop: onClock ? 10 : 0 }}>
-      {onClock && <Flames blue />}
-      <div className={onClock ? 'xm-bluebag' : undefined} style={{ animation: onClock ? 'xm-bluebag 1.6s ease-in-out infinite' : undefined }}>
+    <div style={{ position: 'relative', width: 112, textAlign: 'center' }}>
+      <div className={onClock ? 'xm-bluebag' : undefined} style={{ animation: onClock ? 'xm-bluebag 0.9s ease-in-out infinite' : undefined }}>
         <svg width="104" height="112" viewBox="0 0 120 130" aria-hidden="true" style={{ display: 'block', margin: '0 auto' }}>
           <path d="M44 22 Q60 6 76 22 L72 34 L48 34 Z" fill="#B8873A" stroke="#4a2f0d" strokeWidth="3" strokeLinejoin="round" />
           <path d="M40 24 Q34 10 46 8 Q52 14 60 14 Q68 14 74 8 Q86 10 80 24" fill="none" stroke="#4a2f0d" strokeWidth="3" strokeLinecap="round" />
@@ -447,7 +446,7 @@ function GamePanel({ state, games, game, me, onCell, adminAssign }) {
               const i = r * 10 + c; const owner = state.squares[i]; const isMine = me && owner === me.id; const w = winMap[i]; const myWin = !!w && isMine; const isLive = live === i;
               return (
                 <div key={c} style={{ position: 'relative', minWidth: 0, zIndex: isLive ? 5 : 0 }}>
-                {isLive && <><div className="xm-burnbox" aria-hidden="true" style={{ position: 'absolute', inset: -2, borderRadius: 6, border: '3px solid #FFB020', pointerEvents: 'none', zIndex: 3, animation: 'xm-burn .8s ease-in-out infinite alternate' }} /><Flames /></>}
+                {isLive && <div className="xm-burnbox" aria-hidden="true" style={{ position: 'absolute', inset: -2, borderRadius: 6, border: '3px solid #FFB020', pointerEvents: 'none', zIndex: 3, animation: 'xm-burn .7s ease-in-out infinite alternate' }} />}
                 <button onClick={() => onCell(i)} title={owner ? nameOf(owner) : 'Open square'} className={myWin ? 'xm-win' : undefined}
                   style={{ width: '100%', animation: myWin ? 'xm-glow 1.6s ease-in-out infinite' : undefined, aspectRatio: '1 / 1', minWidth: 0, borderRadius: 4, fontSize: 10, fontWeight: 800, lineHeight: 1, padding: 0, overflow: 'hidden', position: 'relative',
                     background: owner ? '#E4E0D0' : '#0A130E', color: owner ? '#000' : T.line, fontWeight: 700,

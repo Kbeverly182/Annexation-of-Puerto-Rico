@@ -103,7 +103,17 @@ export function changesFor(gs) {
 }
 // What ONE score change pays: the whole prize pot ÷ the number of score changes (so a low-scoring game pays more per change).
 // Whole dollars only, always rounded DOWN so the commissioner never pays out more than the pot.
-export const changeAmount = (state, gs) => Math.floor(Math.round(pots(state).perGame * 100) / 100 / Math.max(1, changesFor(gs).length));
+// In the score-change game, whoever holds the 0-0 box (nothing ever pays on 0-0) gets their $30 box fee back; that $30 comes out of the pot first.
+// Only counts once the numbers are drawn and someone actually holds that box.
+export function zeroRefund(state, gameId) {
+  if (gameMode(state, gameId) !== 'change') return null;
+  const sq = squareFor(axesFor(state.axes, gameId), 0, 0);
+  const ownerId = sq == null ? null : state.squares[sq];
+  return ownerId ? { square: sq, ownerId, amount: Number(state.config.entryFee) || 0 } : null;
+}
+// The prize pot that gets split across score changes (after the site fee and the 0-0 refund).
+export const changePot = (state, gameId) => Math.max(0, Math.round((pots(state).perGame - (zeroRefund(state, gameId)?.amount || 0)) * 100) / 100);
+export const changeAmount = (state, gs, gameId) => Math.floor((gameId ? changePot(state, gameId) : Math.round(pots(state).perGame * 100) / 100) / Math.max(1, changesFor(gs).length));
 export const gameMode = (state, gameId) => (state.config.games.find(g => g.id === gameId)?.mode === 'change' ? 'change' : 'minute');
 export const periodLabel = (p) => (!p ? '' : p <= 4 ? `Q${p}` : p === 5 ? 'OT' : `OT${p - 4}`);
 
@@ -130,7 +140,7 @@ export function settleGame(state, gs, gameId) {
   const ax = axesFor(state.axes, gameId);
   const out = [];
   if (gameMode(state, gameId) === 'change') {
-    const list = changesFor(gs); const amount = changeAmount(state, gs);
+    const list = changesFor(gs); const amount = changeAmount(state, gs, gameId);
     list.forEach((c, idx) => {
       const square = squareFor(ax, c.a, c.h);
       out.push({ idx, n: idx + 1, label: `Score ${idx + 1}${c.p ? ` · ${periodLabel(c.p)}${c.c ? ' ' + c.c : ''}` : ''}`, amount, away: c.a, home: c.h, square, ownerId: square == null ? null : state.squares[square] });
@@ -160,6 +170,7 @@ export function winnings(state, games) {
     for (const p of settleGame(state, games?.[g.id], g.id)) {
       if (p.ownerId) by[p.ownerId] = (by[p.ownerId] || 0) + p.amount;
     }
+    const rf = zeroRefund(state, g.id); if (rf) by[rf.ownerId] = (by[rf.ownerId] || 0) + rf.amount;
   }
   return by;
 }

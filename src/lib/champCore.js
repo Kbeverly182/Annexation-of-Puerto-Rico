@@ -102,7 +102,8 @@ export function changesFor(gs) {
   return [...map.values()].sort((x, y) => (x.a + x.h) - (y.a + y.h) || x.a - y.a);
 }
 // What ONE score change pays: the whole prize pot ÷ the number of score changes (so a low-scoring game pays more per change).
-export const changeAmount = (state, gs) => pots(state).perGame / Math.max(1, changesFor(gs).length);
+// Whole dollars only, always rounded DOWN so the commissioner never pays out more than the pot.
+export const changeAmount = (state, gs) => Math.floor(Math.round(pots(state).perGame * 100) / 100 / Math.max(1, changesFor(gs).length));
 export const gameMode = (state, gameId) => (state.config.games.find(g => g.id === gameId)?.mode === 'change' ? 'change' : 'minute');
 export const periodLabel = (p) => (!p ? '' : p <= 4 ? `Q${p}` : p === 5 ? 'OT' : `OT${p - 4}`);
 

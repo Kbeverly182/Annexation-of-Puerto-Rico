@@ -183,6 +183,7 @@ export default function Boxes({ beta = false }) {
           {tab === 'grids' && !entry && <JoinPanel state={state} flash={flash} setMe={setMe} reload={reload} pool={pool} />}
           {tab === 'grids' && entry && <MePanel state={state} entry={entry} mine={mine} open={open} onLogout={() => setMe(null)} />}
           {gl.length > 0 && <GameTabs games={gl} states={games} gid={gid} setGid={setGameId} />}
+          {gl.length > 0 && <div id="xm-grid" style={{ scrollMarginTop: 8 }} />}
           {gl.length > 0 && <GamePanel state={state} games={games} game={gl.find(g => g.id === gid) || gl[0]} me={entry} onCell={onCell} adminAssign={tab === 'admin' && isAdmin ? assignTo : null} />}
           {tab === 'admin' && isAdmin && <AdminPanel state={state} games={games} adminHash={adminHash} run={run} busy={busy} assignTo={assignTo} setAssignTo={setAssignTo} flash={flash} beta={beta} pool={pool} />}
         </div>
@@ -373,15 +374,19 @@ function MoneyBag({ name, amount, minutes, onClock, unit = 'min' }) {
 }
 
 function GameTabs({ games, states, gid, setGid }) {
+  const FONT = "'Bungee', 'Lilita One', Impact, sans-serif";
+  const go = (id) => { setGid(id); setTimeout(() => { const el = document.getElementById('xm-grid'); if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' }); }, 60); };
   return (
-    <div className="grid gap-2" style={{ gridTemplateColumns: `repeat(${games.length}, minmax(0,1fr))` }}>
+    <div className="grid gap-3" style={{ gridTemplateColumns: games.length > 1 ? 'repeat(auto-fit, minmax(210px, 1fr))' : '1fr' }}>
       {games.map(g => {
-        const gs = states[g.id]; const on = g.id === gid;
+        const gs = states[g.id]; const on = g.id === gid; const change = g.mode === 'change';
+        const bg = change ? '#FF9A1F' : T.gold;
         return (
-          <button key={g.id} onClick={() => setGid(g.id)} style={{ textAlign: 'center', background: on ? T.panel2 : T.panel, border: `2px solid ${on ? T.gold : T.line}`, borderRadius: 10, padding: '8px 4px' }}>
-            <div style={{ fontWeight: 800, fontSize: 13 }}>{g.tbd ? g.short : (g.short || `${g.away} @ ${g.home}`)}</div>
-            <div style={{ fontSize: 10.5, fontWeight: 800, color: g.mode === 'change' ? '#FFB020' : T.gold, letterSpacing: 0.3 }}>{g.mode === 'change' ? '🔥 SCORE-CHANGE POOL' : '⏱ MINUTE POOL'}</div>
-            <div style={{ color: gs?.state === 'in' ? T.blue : T.muted, fontSize: 11 }}>{gs && gs.state !== 'pre' ? `${gs.away.score}–${gs.home.score} · ${fmtStatus(g, gs)}` : g.when.replace(/^[A-Za-z]{3} (Jan|Dec) \d+ · /, '')}</div>
+          <button key={g.id} onClick={() => go(g.id)} style={{ textAlign: 'center', fontFamily: FONT, textTransform: 'uppercase', color: '#10190F', background: bg, border: '3px solid #10190F', borderRadius: 12, padding: '10px 8px', letterSpacing: 0.5, opacity: on ? 1 : 0.72, transform: on ? 'scale(1.02)' : 'none', boxShadow: on ? `0 0 0 2px ${bg}, 0 0 20px ${change ? 'rgba(255,140,0,.75)' : 'rgba(235,194,90,.7)'}` : 'none' }}>
+            <div style={{ fontSize: 'clamp(15px, 4.2vw, 19px)', lineHeight: 1.15 }}>{change ? '🔥 Score-Change Pool' : '⏱ Minute Pool'}</div>
+            <div style={{ fontFamily: 'inherit', fontSize: 12, marginTop: 3 }}>{g.tbd ? g.short : (g.short || `${g.away} @ ${g.home}`)}</div>
+            <div style={{ fontFamily: 'system-ui, sans-serif', fontWeight: 800, fontSize: 11.5, textTransform: 'none', marginTop: 2, color: gs?.state === 'in' ? '#0B3D91' : '#10190F' }}>{gs && gs.state !== 'pre' ? `${gs.away.score}–${gs.home.score} · ${fmtStatus(g, gs)}` : g.when.replace(/^[A-Za-z]{3} (Jan|Dec) \d+ · /, '')}</div>
+            <div style={{ fontFamily: 'system-ui, sans-serif', fontWeight: 800, fontSize: 11, textTransform: 'none', marginTop: 4 }}>{on ? '▼ showing below' : 'Tap to see the grid ▼'}</div>
           </button>
         );
       })}
@@ -556,10 +561,11 @@ function Money({ state, games }) {
         <table style={{ width: '100%', fontSize: 13, borderCollapse: 'collapse' }}>
           <thead><tr style={{ color: T.muted, fontSize: 11 }}><th align="left">If the game has…</th><th align="right">each score change pays</th></tr></thead>
           <tbody>
-            {[4, 6, 8, 10, 12, 15].map(n => <tr key={n} style={{ borderTop: `1px solid ${T.line}` }}><td style={{ padding: '4px 0' }}>{n} score changes</td><td align="right"><b style={{ color: '#FFB020' }}>{B.money(potShown / n)}</b></td></tr>)}
+            {[4, 6, 8, 10, 12, 15].map(n => <tr key={n} style={{ borderTop: `1px solid ${T.line}` }}><td style={{ padding: '4px 0' }}>{n} score changes</td><td align="right"><b style={{ color: '#FFB020' }}>{B.money(Math.floor(potShown / n))}</b></td></tr>)}
           </tbody>
         </table>
         <div style={{ color: T.muted, fontSize: 12, marginTop: 6 }}>{pot.boxes ? `Based on the ${B.money(pot.perGame)} pot with ${pot.boxes} ${pot.boxes === 1 ? 'box' : 'boxes'} taken.` : `Shown for a full 100-box pot (${B.money(fullPot)}).`} The amount per change is final once the game ends.</div>
+        <div style={{ color: T.gold, fontSize: 12.5, marginTop: 8, fontWeight: 700 }}>💵 Score-change payouts are whole dollars only, always rounded DOWN (for example, $183.75 pays $183 and $81.66 pays $81). No cents.</div>
       </Panel>
       <Panel title="Winnings so far" sub="Score-change winnings can still shift until that game ends, because the pot is shared across every score change.">
         {top.length === 0 ? <div style={{ color: T.muted, fontSize: 14 }}>Nobody has won anything yet.</div> : top.map(([id, v]) => (
@@ -598,8 +604,8 @@ function Rules({ state }) {
       <Item h="Two games, two ways to win">Game 1 (the first kickoff) is a <b>minute pool</b>. Game 2 is a <b>score-change pool</b>. You hold the same boxes in both.</Item>
       <Item h="Game 1 — a prize every minute">The game is split into 60 one-minute prizes: the clock marks 14:00, 13:00, 12:00 … all the way down to 0:00 in each of the 4 quarters. At each mark, take the last digit of each team’s score at that moment — where that row and column meet is the winning box for that minute. (Example: the score is 14–7 at the 11:00 mark → the 4 and 7 box wins that minute.) The score often stays the same for several minutes, so one box can win a bunch of minutes in a row. Overtime doesn’t count — the 60 regulation minutes get the whole pot.</Item>
       <Item h="Game 2 — a prize every score change">Every time the score changes — touchdown, extra point, field goal, 2-point try, safety — the box matching the <b>new</b> score wins a payout. (Example: a field goal makes it 3–0 → the 3 and 0 box wins. Then a touchdown makes it 3–6 → the 3 and 6 box wins. Then the extra point makes it 3–7 → the 3 and 7 box wins.) The game starting at 0–0 doesn’t pay, and overtime scores count.</Item>
-      <Item h="How much a score change pays">The game’s whole prize pot is split evenly across however many score changes the game ends up with. Fewer scores means a bigger payout for each one, and a high-scoring game means smaller payouts — but the pot never grows. During the game the amounts change as the scoring adds up, and they are final when the game ends.</Item>
-      <Item h="The pot">Each game takes in {B.money(c.perGamePerEntry)} × the number of boxes taken, and {B.money(c.siteFeePerGame)} per game comes off the top as the site fee. The rest is that game’s prize pot. For example, all 100 boxes = {B.money(100 * c.perGamePerEntry)} in, {B.money(100 * c.perGamePerEntry - c.siteFeePerGame)} to winners per game. In the minute pool that’s {B.money((100 * c.perGamePerEntry - c.siteFeePerGame) / 60)} every minute; in the score-change pool, with 8 score changes, it would be {B.money((100 * c.perGamePerEntry - c.siteFeePerGame) / 8)} each.</Item>
+      <Item h="How much a score change pays">The game’s whole prize pot is split evenly across however many score changes the game ends up with. Fewer scores means a bigger payout for each one, and a high-scoring game means smaller payouts — but the pot never grows. Each payout is rounded DOWN to the whole dollar — no cents — so $183.75 pays $183. During the game the amounts change as the scoring adds up, and they are final when the game ends.</Item>
+      <Item h="The pot">Each game takes in {B.money(c.perGamePerEntry)} × the number of boxes taken, and {B.money(c.siteFeePerGame)} per game comes off the top as the site fee. The rest is that game’s prize pot. For example, all 100 boxes = {B.money(100 * c.perGamePerEntry)} in, {B.money(100 * c.perGamePerEntry - c.siteFeePerGame)} to winners per game. In the minute pool that’s {B.money((100 * c.perGamePerEntry - c.siteFeePerGame) / 60)} every minute; in the score-change pool, with 8 score changes, it would be {B.money(Math.floor((100 * c.perGamePerEntry - c.siteFeePerGame) / 8))} each.</Item>
       <Item h="Empty boxes">Boxes nobody takes aren't in the pot. If an empty box wins a payout, the organizer decides what happens to that prize.</Item>
       <Item h="Scores">Scores, minutes and score changes update on their own during the games, from ESPN’s play-by-play. If something is ever wrong, the commissioner can correct it.</Item>
     </Panel>

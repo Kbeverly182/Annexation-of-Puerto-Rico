@@ -1,6 +1,6 @@
 import { kv } from '@vercel/kv';
 
-const ALLOWED_KEYS = new Set(['survivor-pool-v1', 'revival-survivor-pool-v1', 'confidence-pool-v1', 'lineup-pool-v1', 'admin-config', 'player-props-v1', 'poultry-bowl-v1', 'poultry-bowl-beta-v1', 'site-archive-v1']);
+const ALLOWED_KEYS = new Set(['survivor-pool-v1', 'revival-survivor-pool-v1', 'confidence-pool-v1', 'lineup-pool-v1', 'admin-config', 'player-props-v1', 'poultry-bowl-v1', 'poultry-bowl-beta-v1', 'site-archive-v1', 'site-release-v1']);
 
 
 // The ticker message rides along inside the whole-pool save, so an older copy open in another tab/phone used to

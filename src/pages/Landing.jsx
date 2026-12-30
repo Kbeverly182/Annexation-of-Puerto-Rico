@@ -10,6 +10,7 @@ const POOL_KEYS = ['survivor-pool-v1', 'revival-survivor-pool-v1', 'confidence-p
 // The admin archives / restores pools with the buttons on each card; the list is saved under ARCHIVE_KEY.
 // Until it has ever been saved, these two are treated as archived.
 const ARCHIVE_KEY = 'site-archive-v1';
+const RELEASE_KEY = 'site-release-v1'; // { champ: true } once the Boxes of Beef card is shown to everyone
 const DEFAULT_ARCHIVED = ['survivor', 'poultry'];
 
 // The Poultry Bowl has its own big banner up top while it's active; this is how it looks as an archive entry.
@@ -65,6 +66,18 @@ const POOLS = [
     color: '#5C6862',
     fee: 25,
   },
+  {
+    // Not on the main page until the admin presses "Show on main page" (saved under RELEASE_KEY). Until then only the admin sees it.
+    id: 'champ',
+    to: '/boxes-of-beef',
+    icon: Trophy,
+    title: 'Boxes of Beef',
+    type: 'Championship Week · Minute Pool + Score-Change Pool',
+    desc: 'Both conference championship games, Sunday Jan 31. Pick your boxes now!',
+    color: '#C8312B',
+    feeText: '$30 per box · covers both games',
+    hideUntilReleased: true,
+  },
 ];
 
 export default function Landing() {
@@ -79,6 +92,7 @@ export default function Landing() {
   const [pbMsg, setPbMsg] = useState(false); // Poultry Bowl click message while it's still locked
   const [archived, setArchived] = useState(DEFAULT_ARCHIVED); // ids of finished pools
   const [archiveOpen, setArchiveOpen] = useState(false);
+  const [released, setReleased] = useState({}); // pools that were hidden until released
   const [archiveErr, setArchiveErr] = useState('');
 
   useEffect(() => {
@@ -95,7 +109,19 @@ export default function Landing() {
         if (doc && Array.isArray(doc.archived)) setArchived(doc.archived);
       } catch (e) { /* keep the default list */ }
     })();
+    (async () => {
+      try { const doc = await apiGetPool(RELEASE_KEY); if (doc && typeof doc === 'object') setReleased(doc); } catch (e) { /* stays hidden */ }
+    })();
   }, []);
+
+  const toggleRelease = async (id) => {
+    const prev = released;
+    const next = { ...prev, [id]: !prev[id] };
+    setReleased(next);
+    setArchiveErr('');
+    try { await apiSavePool(RELEASE_KEY, { ...next, updatedAt: Date.now() }); }
+    catch (e) { setReleased(prev); setArchiveErr('Could not save that change — try again.'); }
+  };
 
   const toggleArchive = async (id) => {
     const prev = archived;
@@ -182,7 +208,20 @@ export default function Landing() {
           <div className="font-mono text-xs" style={{ color: '#7A8580' }}>{isArchived ? 'Season complete — tap to look back at the results.' : pool.desc}</div>
           {!isArchived && (
             <div className="font-mono text-[10px] uppercase tracking-wide mt-1.5 flex items-center gap-1" style={{ color: pool.color }}>
-              <Coins size={11} /> Entry Fee: {pool.fee} units
+              <Coins size={11} /> {pool.feeText || `Entry Fee: ${pool.fee} units`}
+            </div>
+          )}
+          {isAdmin && pool.hideUntilReleased && (
+            <div className="font-mono text-[10px] mt-2" style={{ color: released[pool.id] ? '#2E7D32' : '#C1443A' }}>
+              {released[pool.id] ? '✅ Showing on the main page for everyone' : '🔒 HIDDEN — only you can see this card'}
+              <button
+                type="button"
+                onClick={e => { e.preventDefault(); e.stopPropagation(); toggleRelease(pool.id); }}
+                className="uppercase ml-2 px-2 py-1 rounded"
+                style={{ background: released[pool.id] ? '#C1443A14' : '#2E7D3214', border: `1px solid ${released[pool.id] ? '#C1443A66' : '#2E7D3266'}`, color: released[pool.id] ? '#C1443A' : '#2E7D32' }}
+              >
+                {released[pool.id] ? 'Hide it again' : 'Show on main page'}
+              </button>
             </div>
           )}
           {isAdmin && (
@@ -394,7 +433,7 @@ export default function Landing() {
           </div>
           )}
 
-          {POOLS.filter(p => !archived.includes(p.id)).map(pool => renderCard(pool, false))}
+          {POOLS.filter(p => !archived.includes(p.id) && (!p.hideUntilReleased || released[p.id] || isAdmin)).map(pool => renderCard(pool, false))}
 
           {/* ARCHIVE — finished pools live here so the page stays tidy. Still fully viewable. */}
           {(archived.length > 0 || isAdmin) && (

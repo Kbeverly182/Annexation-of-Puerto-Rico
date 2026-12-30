@@ -41,7 +41,7 @@ async function loadState(pool) {
   // forward-compat: make sure all expected fields exist
   const base = B.initialState(pool);
   s.config = { ...base.config, ...(s.config || {}), games: (s.config?.games && s.config.games.length) ? s.config.games : base.config.games };
-  if (!s.config.capV) { s.config.squaresPerEntry = 0; s.config.capV = 1; } // squares per entry is unlimited
+  if ((s.config.capV || 0) < 2) { s.config.squaresPerEntry = 5; s.config.capV = 2; } // 5 boxes per person to start; admin can change it (0 = unlimited)
   if (!s.config.feeV) { s.config.siteFeePerGame = 30; s.config.feeV = 1; } // site fee became $30 per game (a stored $25 from the first draft is replaced once)
   s.config.games = s.config.games.map((g, i) => (g.mode ? g : { ...g, mode: i === 0 ? 'minute' : 'change', ...(g.tbd ? { short: i === 0 ? 'Game 1' : 'Game 2' } : {}) })); // game 1 = minute pool, game 2 = score-change pool
   s.entries = s.entries || [];
@@ -270,7 +270,7 @@ const actions = {
     await requireAdmin(body);
     const p = body.patch || {};
     const c = state.config;
-    if (p.squaresPerEntry != null) { const n = Math.floor(Number(p.squaresPerEntry)); if (!(n >= 0 && n <= 100)) bad('Squares per entry: 0 (unlimited) to 100.'); c.squaresPerEntry = n; }
+    if (p.squaresPerEntry != null) { const n = Math.floor(Number(p.squaresPerEntry)); if (!(n >= 0 && n <= 100)) bad('Boxes per person: 0 (unlimited) to 100.'); c.squaresPerEntry = n; }
     if (p.joinOpen != null) c.joinOpen = !!p.joinOpen;
     if (p.payInfo != null) c.payInfo = String(p.payInfo).trim().slice(0, 300);
     if (p.siteFeePerGame != null) { const f = Number(p.siteFeePerGame); if (!(f >= 0 && f <= 1000)) bad('Site fee per game: $0 to $1000.'); c.siteFeePerGame = f; }

@@ -29,8 +29,8 @@ export function initialState(pool = 'live') {
       entryFee: 30,
       perGamePerEntry: 15,
       siteFeePerGame: 30, // taken off the top of EACH game's pot for the site/commissioner; the rest is paid out
-      squaresPerEntry: 0, // 0 = unlimited
-      capV: 1,
+      squaresPerEntry: 5, // 0 = unlimited; the commissioner raises/removes this in Admin → Settings
+      capV: 2,
       revealed: false, // the 0-9 numbers stay hidden until the admin reveals them (or the first kickoff)
       joinOpen: true,
       locked: false,

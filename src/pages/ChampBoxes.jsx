@@ -270,6 +270,7 @@ function Shell({ children, right, beta, kicker, subtitle, bgMode = 'both' }) {
         <div style={{ position: 'absolute', inset: 0, opacity: 0.18, backgroundImage: 'radial-gradient(circle at 15% 30%, #fff 1.5px, transparent 2px), radial-gradient(circle at 70% 60%, #fff 1.2px, transparent 2px), radial-gradient(circle at 45% 15%, #fff 1px, transparent 2px)', backgroundSize: '90px 90px, 120px 120px, 70px 70px' }} />
         <div className="max-w-3xl mx-auto px-4 py-6 flex items-start justify-between gap-3" style={{ position: 'relative' }}>
           <div>
+            <a href="#/" style={{ display: 'inline-flex', alignItems: 'center', gap: 6, color: T.cream, fontSize: 12.5, fontWeight: 800, textDecoration: 'none', background: 'rgba(0,0,0,.35)', border: `1px solid ${T.line}`, borderRadius: 8, padding: '5px 10px', marginBottom: 8 }}>← All Pools</a>
             <div style={{ color: T.muted, fontSize: 12, letterSpacing: 2, textTransform: 'uppercase' }}>{kicker || '🏈 Sun Jan 31 · two championship games · one entry'}</div>
             <h1 style={{ fontFamily: "'Bungee', 'Lilita One', Impact, Haettenschweiler, sans-serif", fontSize: 'clamp(25px, 7.2vw, 46px)', letterSpacing: 1, color: T.gold, lineHeight: 1.05, textTransform: 'uppercase', marginTop: 4 }}>Boxes of Beef<br /><span style={{ color: T.red, textShadow: '0 0 1px #000' }}>Championship Week</span></h1>
             <div className="xm-minute" style={{ display: 'inline-block', marginTop: 10, fontFamily: "'Bungee', 'Lilita One', Impact, sans-serif", fontSize: 'clamp(16px, 4.6vw, 24px)', letterSpacing: 1, color: '#10190F', background: T.gold, border: '3px solid #10190F', boxShadow: `0 0 0 2px ${T.gold}, 0 0 18px rgba(235,194,90,.65)`, borderRadius: 10, padding: '4px 14px', textTransform: 'uppercase', transform: 'rotate(-2deg)' }}>⏱ Minute Pool + 🔥 Score-Change Pool!</div>
@@ -337,7 +338,7 @@ function MePanel({ state, entry, mine, open, onLogout }) {
         </span>
       </div>
       <div style={{ fontSize: 14, marginTop: 4 }}>
-        {open ? <>You have <b>{mine.length}</b> square{mine.length === 1 ? '' : 's'}{cap ? ` (up to ${cap})` : ''}. Tap any open square to take it — you can take as many as you like. Tap one of yours to give it back.</> : <>Squares are locked. You have {mine.length}.</>}
+        {open ? <>You have <b>{mine.length}</b> square{mine.length === 1 ? '' : 's'}{cap ? ` (up to ${cap})` : ''}. Tap any open square to take it{cap ? ` — the limit is ${cap} per person for now` : ' — you can take as many as you like'}. Tap one of yours to give it back.</> : <>Squares are locked. You have {mine.length}.</>}
       </div>
       {B.owedBy(state, entry.id) > B.paidBy(entry) && !state.config.beta && state.config.payInfo && <div style={{ color: T.muted, fontSize: 12, marginTop: 6 }}>{state.config.payInfo}</div>}
     </Panel>
@@ -612,7 +613,7 @@ function Rules({ state }) {
     <Panel title="How it works">
       <Item h="One entry per person">Everyone makes one entry (full name, email and a PIN). Joining is free — you pay for the boxes you pick.</Item>
       <Item h={`${B.money(c.entryFee)} per box, both games`}>Each box costs {B.money(c.entryFee)}, and one box is in both championship games — {c.games.some(g => g.tbd) ? 'the AFC and NFC Championship games on Sunday, January 31 (the matchups are set once the divisional round finishes)' : c.games.map(g => `${g.label} (${g.when})`).join(' and ')}. {B.money(c.perGamePerEntry)} per game goes into each game’s pot, less a {B.money(c.siteFeePerGame)} per-game site fee. One box is {B.money(c.entryFee)}, two boxes are {B.money(c.entryFee * 2)}, three are {B.money(c.entryFee * 3)}, and so on.</Item>
-      <Item h="Your boxes">Pick as many boxes as you like on the 10×10 grid. You hold the same boxes in both games. Until picking closes you can give a box back and take a different one — what you owe is always {B.money(c.entryFee)} × the boxes you hold.</Item>
+      <Item h="Your boxes">Pick your boxes on the 10×10 grid{c.squaresPerEntry ? ` — up to ${c.squaresPerEntry} per person for now (the limit may be lifted later if boxes are still open close to game day)` : ' — as many as you like'}. You hold the same boxes in both games. Until picking closes you can give a box back and take a different one — what you owe is always {B.money(c.entryFee)} × the boxes you hold.</Item>
       <Item h="The numbers">The 0–9 numbers stay hidden while people pick. When picking closes, the commissioner locks the grid and the digits are drawn at random for the columns and the rows — a separate draw for each game, so every game has its own numbers — then revealed to everyone before the first kickoff. After that nobody can change anything. The home team is across the top and the away team is down the side.</Item>
       <Item h="Two games, two ways to win">Game 1 (the first kickoff) is a <b>minute pool</b>. Game 2 is a <b>score-change pool</b>. You hold the same boxes in both.</Item>
       <Item h="Game 1 — a prize every minute">The game is split into 60 one-minute prizes: the clock marks 14:00, 13:00, 12:00 … all the way down to 0:00 in each of the 4 quarters. At each mark, take the last digit of each team’s score at that moment — where that row and column meet is the winning box for that minute. (Example: the score is 14–7 at the 11:00 mark → the 4 and 7 box wins that minute.) The score often stays the same for several minutes, so one box can win a bunch of minutes in a row. Overtime doesn’t count — the 60 regulation minutes get the whole pot.</Item>
@@ -683,6 +684,7 @@ function AdminPanel({ state, games, adminHash, run, busy, assignTo, setAssignTo,
   const [cdate, setCdate] = useState('20270131');
   const [payInfo, setPayInfo] = useState(c.payInfo || '');
   const [fee, setFee] = useState(String(c.siteFeePerGame ?? 30));
+  const [capBoxes, setCapBoxes] = useState(String(c.squaresPerEntry ?? 5));
   const [nm, setNm] = useState('');
   const [emails, setEmails] = useState({});
   useEffect(() => { api({ action: 'adminEntries', adminHash }, pool).then(r => setEmails(Object.fromEntries((r.entries || []).map(x => [x.id, x.email])))).catch(() => {}); }, [state.entries.length, adminHash]); // eslint-disable-line
@@ -728,8 +730,9 @@ function AdminPanel({ state, games, adminHash, run, busy, assignTo, setAssignTo,
 
       <Panel title="Settings">
         <label style={{ fontSize: 12, color: T.muted }}>Site fee per game, taken off the top of each game’s pot ($)<input value={fee} onChange={e => setFee(e.target.value)} inputMode="decimal" style={{ ...inputStyle, width: 90 }} /></label>
+        <label style={{ fontSize: 12, color: T.muted, display: 'block', marginTop: 8 }}>Most boxes one person can take (0 = no limit). Anyone who already has more keeps them.<input value={capBoxes} onChange={e => setCapBoxes(e.target.value)} inputMode="numeric" style={{ ...inputStyle, width: 90 }} /></label>
         <label style={{ fontSize: 12, color: T.muted, display: 'block', marginTop: 8 }}>Payment instructions (shown to people who haven’t paid yet)<textarea value={payInfo} onChange={e => setPayInfo(e.target.value)} rows={2} style={{ ...inputStyle, resize: 'vertical' }} /></label>
-        <div className="mt-2"><Btn small disabled={busy} onClick={() => act('adminConfig', { patch: { siteFeePerGame: fee, payInfo } }, 'Settings saved.')}>Save settings</Btn></div>
+        <div className="mt-2"><Btn small disabled={busy} onClick={() => act('adminConfig', { patch: { siteFeePerGame: fee, squaresPerEntry: capBoxes, payInfo } }, 'Settings saved.')}>Save settings</Btn></div>
       </Panel>
 
       <Panel title="Entries" sub={`Collected ${B.money(state.entries.reduce((t, e) => t + B.paidBy(e), 0))} of ${B.money(B.pots(state).total)} owed. Mark who has paid; “Give squares” lets you tap the grid above to hand squares to someone.`}>

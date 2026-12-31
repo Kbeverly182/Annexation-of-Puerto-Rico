@@ -48,6 +48,37 @@ function protectPicks(incoming, stored) {
   return out;
 }
 
+// Confidence pool: the page stamps every pick it changes (entry._t['w.<gameId>'], entry._t.order / tiebreaker / confirmedSignature).
+// If the copy we already have stored has a NEWER stamp for the same slot, a stale browser can't overwrite it. Unstamped data behaves as before.
+function applyConfidenceStamps(merged, incoming, stored) {
+  if (!stored || typeof stored !== 'object') return merged;
+  const picks = { ...(merged.picks || {}) };
+  for (const [week, byPid] of Object.entries(stored.picks || {})) {
+    if (!picks[week]) continue;
+    const inWeek = { ...picks[week] };
+    for (const [pid, old] of Object.entries(byPid || {})) {
+      const cur = inWeek[pid]; const inc = incoming?.picks?.[week]?.[pid];
+      if (!cur || !inc || !old) continue;
+      const ta = inc._t || {}, tb = old._t || {};
+      const e = { ...cur, winners: { ...(cur.winners || {}) } };
+      const t = { ...tb, ...ta };
+      for (const g of new Set([...Object.keys(old.winners || {}), ...Object.keys(inc.winners || {})])) {
+        const k = 'w.' + g;
+        if ((tb[k] || 0) > (ta[k] || 0) && !blank(old.winners?.[g])) { e.winners[g] = old.winners[g]; t[k] = tb[k]; }
+        else if (ta[k] || tb[k]) t[k] = Math.max(ta[k] || 0, tb[k] || 0);
+      }
+      for (const f of ['order', 'tiebreaker', 'confirmedSignature']) {
+        if ((tb[f] || 0) > (ta[f] || 0) && !blank(old[f])) { e[f] = old[f]; t[f] = tb[f]; }
+        else if (ta[f] || tb[f]) t[f] = Math.max(ta[f] || 0, tb[f] || 0);
+      }
+      if (Object.keys(t).length) e._t = t;
+      inWeek[pid] = e;
+    }
+    picks[week] = inWeek;
+  }
+  return { ...merged, picks };
+}
+
 // ---- Lineup, Survivor and Icebox pools: per-field "newest change wins" merge ----
 // Every browser saves the WHOLE pool, so a phone or tab holding an older copy used to overwrite other people's
 // newer picks the moment it saved anything (even just its own pick). The page now stamps every slot it changes
@@ -154,7 +185,7 @@ export default async function handler(req, res) {
           if (STAMPED_KEYS.has(key)) {
             const { __clears, ...doc } = body;
             merged = { ...doc, picks: mergeStampedPicks(doc, stored, __clears, key !== 'lineup-pool-v1') };
-          } else merged = protectPicks(body, stored);
+          } else { merged = applyConfidenceStamps(protectPicks(body, stored), body, stored); mergedPicks = merged.picks; }
           merged = protectTicker(merged, stored);
           await kv.set(key, merged);
           await kv.set(key + ':rev', rev);

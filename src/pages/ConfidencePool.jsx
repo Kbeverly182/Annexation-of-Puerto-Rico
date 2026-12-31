@@ -180,6 +180,7 @@ export default function ConfidencePool() {
   const saveTimer = useRef(null);
   const savedTimer = useRef(null);
   const skipNextPoll = useRef(false);
+  const saveBusy = useRef(false); // true from the moment a change is made until it is safely saved — polling must not replace the page with an older copy in between
   const { schedule, ensureSchedule, lockTimeForPick } = useEspnSchedule(viewWeek, seasonYear);
   // Pinned independently of viewWeek so the join-deadline check works no matter what week
   // someone's currently looking at. Regular season Week 1 is the actual start of the season
@@ -260,11 +261,12 @@ export default function ConfidencePool() {
     const t = setInterval(async () => {
       if (typeof document !== 'undefined' && document.hidden) return; // don't poll from background tabs
       if (skipNextPoll.current) { skipNextPoll.current = false; return; }
+      if (saveBusy.current) return;
       if (dragSessionRef.current) return; // never re-render the page out from under an in-progress drag
       try {
         const remote = await apiGetPoolIfChanged(POOL_KEY);
         if (dragSessionRef.current) return;
-        if (remote) setData(remote);
+        if (remote && !saveBusy.current) setData(remote);
       } catch (e) { /* silent */ }
     }, POLL_MS);
     return () => clearInterval(t);
@@ -364,6 +366,7 @@ export default function ConfidencePool() {
   const persist = (next, removedIds = [], removedMessageIds = []) => {
     setData(next);
     skipNextPoll.current = true;
+    saveBusy.current = true;
     if (saveTimer.current) clearTimeout(saveTimer.current);
     saveTimer.current = setTimeout(async () => {
       try {
@@ -379,7 +382,8 @@ export default function ConfidencePool() {
         if (removedMessageIds.length) {
           merged = { ...merged, chatMessages: (merged.chatMessages || []).filter(m => !removedMessageIds.includes(m.id)) };
         }
-        await apiSavePool(POOL_KEY, merged);
+        const out = await apiSavePool(POOL_KEY, merged);
+        if (out && out.picks) merged = { ...merged, picks: out.picks }; // show what the server really stored
         setData(merged);
         setSaveError(false);
         setJustSaved(true);
@@ -387,8 +391,11 @@ export default function ConfidencePool() {
         savedTimer.current = setTimeout(() => setJustSaved(false), 1500);
       } catch (e) {
         setSaveError(true);
+      } finally {
+        if (!saveTimer.current || saveTimer.current === myTimer) saveBusy.current = false;
       }
     }, 250);
+    const myTimer = saveTimer.current;
   };
 
   const week1JoinDeadline = lockTimeForPickWeek1(1, undefined);
@@ -700,7 +707,7 @@ export default function ConfidencePool() {
     const prevEntry = next.picks[week][pid] || {};
     const winners = { ...(prevEntry.winners || {}), [gameId]: abbr };
     const order = (prevEntry.order && prevEntry.order.length) ? prevEntry.order : getOrder(pid);
-    next.picks[week][pid] = { ...prevEntry, winners, order };
+    next.picks[week][pid] = { ...prevEntry, winners, order, _t: { ...(prevEntry._t || {}), ['w.' + gameId]: Date.now() } };
     persist(next);
 
     // Just picked the last remaining game for the week — if the tiebreaker isn't filled in yet,
@@ -717,7 +724,7 @@ export default function ConfidencePool() {
     const next = { ...data, picks: { ...data.picks } };
     next.picks[week] = { ...(next.picks[week] || {}) };
     const prevEntry = next.picks[week][pid] || {};
-    next.picks[week][pid] = { ...prevEntry, tiebreaker: value };
+    next.picks[week][pid] = { ...prevEntry, tiebreaker: value, _t: { ...(prevEntry._t || {}), tiebreaker: Date.now() } };
     persist(next);
   };
 
@@ -728,7 +735,7 @@ export default function ConfidencePool() {
     const next = { ...data, picks: { ...data.picks } };
     next.picks[week] = { ...(next.picks[week] || {}) };
     const prevEntry = next.picks[week][pid] || {};
-    next.picks[week][pid] = { ...prevEntry, confirmedSignature: signature };
+    next.picks[week][pid] = { ...prevEntry, confirmedSignature: signature, _t: { ...(prevEntry._t || {}), confirmedSignature: Date.now() } };
     persist(next);
   };
 
@@ -739,7 +746,7 @@ export default function ConfidencePool() {
     const next = { ...data, picks: { ...data.picks } };
     next.picks[week] = { ...(next.picks[week] || {}) };
     const prevEntry = next.picks[week][pid] || {};
-    next.picks[week][pid] = { ...prevEntry, order: newOrder };
+    next.picks[week][pid] = { ...prevEntry, order: newOrder, _t: { ...(prevEntry._t || {}), order: Date.now() } };
     persist(next);
   };
 

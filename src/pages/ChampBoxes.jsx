@@ -684,6 +684,7 @@ function AdminPanel({ state, games, adminHash, run, busy, assignTo, setAssignTo,
   const c = state.config;
   const tomorrow = () => new Date(Date.now() + 864e5).toLocaleDateString('en-CA', { timeZone: 'America/New_York' }).replace(/-/g, '');
   const [gdate, setGdate] = useState(tomorrow());
+  const [gteam, setGteam] = useState("");
   const [cdate, setCdate] = useState('20270131');
   const [payInfo, setPayInfo] = useState(c.payInfo || '');
   const [fee, setFee] = useState(String(c.siteFeePerGame ?? 30));
@@ -697,10 +698,11 @@ function AdminPanel({ state, games, adminHash, run, busy, assignTo, setAssignTo,
   return (
     <div className="space-y-3">
       {beta && (
-        <Panel title="Practice games" sub="The practice pool plays real NFL games from whatever day you choose: the first game is the minute pool and the second is the score-change pool. If that day has only ONE game, the same game is played both ways. Picking new games clears the numbers (entries and squares stay).">
+        <Panel title="Practice games" sub="The practice pool plays real NFL games from whatever day you choose: the first game is the minute pool and the second is the score-change pool. If that day has only ONE game — or you type one team below — that same game is played both ways. Picking new games clears the numbers (entries and squares stay).">
           <div className="flex items-end gap-2 flex-wrap">
             <label style={{ fontSize: 12, color: T.muted }}>Game day (YYYYMMDD)<input value={gdate} onChange={e => setGdate(e.target.value)} inputMode="numeric" style={{ ...inputStyle, width: 130 }} /></label>
-            <Btn small disabled={busy} onClick={() => act('adminPickGames', { date: gdate }, 'Practice games picked.')}>🎲 Pick practice games</Btn>
+            <label style={{ fontSize: 12, color: T.muted }}>Just one team? (optional, e.g. JAX)<input value={gteam} onChange={e => setGteam(e.target.value)} style={{ ...inputStyle, width: 130 }} placeholder="leave blank for 2 games" /></label>
+            <Btn small disabled={busy} onClick={() => act('adminPickGames', { date: gdate, team: gteam }, 'Practice games picked.')}>🎲 Pick practice games</Btn>
             <Btn small kind="gold" disabled={busy || state.axesDrawn} onClick={() => act('adminAddTestPeople', { count: 19, boxes: 5 }, 'Added 19 test people with 5 boxes each.')}>👥 Add 19 test people (5 boxes each)</Btn>
             <Btn small kind="red" disabled={busy} onClick={() => { if (window.confirm('Wipe ALL practice entries, squares and numbers?')) act('adminResetBeta', {}, 'Practice pool reset.'); }}>Reset practice pool</Btn>
           </div>

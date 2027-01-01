@@ -405,7 +405,15 @@ const actions = {
     const upcoming = evs.filter(g => Date.parse(g.kickoff) > Date.now() + 10 * 60000);
     if (upcoming.length >= 2) evs.splice(0, evs.length, ...upcoming);
     for (let i = evs.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [evs[i], evs[j]] = [evs[j], evs[i]]; }
-    const picks = assignModes(evs.slice(0, 2), true);
+    // Optional: name one team (JAX, Jaguars ...) to play just THAT game both ways (minute pool and score-change pool).
+    const want = String(body.team || '').trim().toLowerCase();
+    let chosen = evs.slice(0, 2);
+    if (want) {
+      const hit = evs.find(g => [g.away, g.home, g.label].some(x => String(x || '').toLowerCase().includes(want)));
+      if (!hit) bad(`No game on that date matches "${body.team}".`);
+      chosen = [hit];
+    }
+    const picks = assignModes(chosen, true);
     state.config.games = picks;
     state.axes = null; state.config.locked = false; state.config.revealed = false;
     await kv.set(K.games, {}); await kv.set(K.fix, {});

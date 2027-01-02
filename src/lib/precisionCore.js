@@ -10,7 +10,7 @@ export const money = (n) => `$${(Math.round(Number(n) * 100) / 100).toLocaleStri
 
 export function initialState() {
   return {
-    config: { entryFee: 25, joinOpen: true, pointsPerWin: DEFAULTS.pointsPerWin, maxCombined: DEFAULTS.maxCombined, payInfo: '', payoutInfo: '', deadlines: {}, lockedNow: {} },
+    config: { entryFee: 25, joinOpen: false, pointsPerWin: DEFAULTS.pointsPerWin, maxCombined: DEFAULTS.maxCombined, payInfo: '', payoutInfo: '', deadlines: {}, lockedNow: {} },
     entries: [], // {id,name,email,pinHash,paid,picks:{gameId:{side,a,h}}}
   };
 }

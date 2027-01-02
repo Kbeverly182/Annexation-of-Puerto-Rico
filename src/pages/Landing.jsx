@@ -79,7 +79,7 @@ const POOLS = [
     hideUntilReleased: true,
   },
   {
-    // Hidden like Boxes of Beef until the admin presses "Show on main page" (saved under RELEASE_KEY as { power: true }).
+    // Shows as "Coming soon" (not clickable) for everyone until the admin presses "Open it up" (saved under RELEASE_KEY as { power: true }).
     id: 'power',
     to: '/power-rankings',
     icon: ListOrdered,
@@ -87,11 +87,11 @@ const POOLS = [
     type: 'NFL Playoffs · Rank the 14 teams',
     desc: 'Rank all 14 playoff teams from strongest (14 pts) to weakest (1 pt). Points multiply every round. Set it once before the first kickoff.',
     color: '#2F6FDE',
-    feeText: 'Entry fee inside',
-    hideUntilReleased: true,
+    feeText: 'Registration opens soon',
+    soonUntilReleased: true,
   },
   {
-    // Hidden until the admin presses "Show on main page" (saved under RELEASE_KEY as { precision: true }).
+    // Shows as "Coming soon" (not clickable) for everyone until the admin presses "Open it up" (saved under RELEASE_KEY as { precision: true }).
     id: 'precision',
     to: '/precision-pool',
     icon: Check,
@@ -99,8 +99,8 @@ const POOLS = [
     type: 'NFL Playoffs · Against the spread + score guess',
     desc: 'Every playoff game: pick the winner against the spread and guess the final score. New picks each round.',
     color: '#1E9E6A',
-    feeText: 'Entry fee inside',
-    hideUntilReleased: true,
+    feeText: 'Registration opens soon',
+    soonUntilReleased: true,
   },
 ];
 
@@ -196,8 +196,9 @@ export default function Landing() {
 
   const renderCard = (pool, isArchived) => {
     const Icon = pool.icon;
-    const Wrapper = pool.comingSoon ? 'div' : Link;
-    const wrapperProps = pool.comingSoon ? {} : { to: pool.to };
+    const soon = pool.comingSoon || (pool.soonUntilReleased && !released[pool.id] && !isAdmin);
+    const Wrapper = soon ? 'div' : Link;
+    const wrapperProps = soon ? {} : { to: pool.to };
     return (
       <Wrapper
         key={pool.to}
@@ -209,8 +210,8 @@ export default function Landing() {
           border: '1px solid #E5E3DD',
           borderLeft: `5px solid ${pool.color}`,
           boxShadow: '0 1px 3px rgba(0,0,0,0.06)',
-          opacity: pool.comingSoon ? 0.6 : isArchived ? 0.85 : 1,
-          cursor: pool.comingSoon ? 'default' : 'pointer',
+          opacity: soon ? 0.6 : isArchived ? 0.85 : 1,
+          cursor: soon ? 'default' : 'pointer',
         }}
       >
         <div className="shrink-0 w-11 h-11 rounded-full flex items-center justify-center" style={{ background: isArchived ? '#9AA39E' : pool.color, boxShadow: `0 3px 8px ${pool.color}66` }}>
@@ -222,7 +223,7 @@ export default function Landing() {
             {isArchived && (
               <span className="font-mono text-[10px] px-2 py-0.5 rounded uppercase" style={{ background: '#EFEDE8', color: '#7A8580', border: '1px solid #E5E3DD' }}>Completed</span>
             )}
-            {pool.comingSoon && (
+            {soon && (
               <span className="font-mono text-[10px] px-2 py-0.5 rounded uppercase" style={{ background: '#EFEDE8', color: '#7A8580', border: '1px solid #E5E3DD' }}>
                 Coming soon
               </span>
@@ -235,16 +236,16 @@ export default function Landing() {
               <Coins size={11} /> {pool.feeText || `Entry Fee: ${pool.fee} units`}
             </div>
           )}
-          {isAdmin && pool.hideUntilReleased && (
+          {isAdmin && (pool.hideUntilReleased || pool.soonUntilReleased) && (
             <div className="font-mono text-[10px] mt-2" style={{ color: released[pool.id] ? '#2E7D32' : '#C1443A' }}>
-              {released[pool.id] ? '✅ Showing on the main page for everyone' : '🔒 HIDDEN — only you can see this card'}
+              {released[pool.id] ? '✅ Open on the main page for everyone' : pool.soonUntilReleased ? '⏳ Everyone else sees this as COMING SOON (you can still open it)' : '🔒 HIDDEN — only you can see this card'}
               <button
                 type="button"
                 onClick={e => { e.preventDefault(); e.stopPropagation(); toggleRelease(pool.id); }}
                 className="uppercase ml-2 px-2 py-1 rounded"
                 style={{ background: released[pool.id] ? '#C1443A14' : '#2E7D3214', border: `1px solid ${released[pool.id] ? '#C1443A66' : '#2E7D3266'}`, color: released[pool.id] ? '#C1443A' : '#2E7D32' }}
               >
-                {released[pool.id] ? 'Hide it again' : 'Show on main page'}
+                {released[pool.id] ? (pool.soonUntilReleased ? 'Back to coming soon' : 'Hide it again') : (pool.soonUntilReleased ? 'Open it up' : 'Show on main page')}
               </button>
             </div>
           )}
@@ -259,7 +260,7 @@ export default function Landing() {
             </button>
           )}
         </div>
-        {!pool.comingSoon && <ChevronRight size={18} className="shrink-0" color={pool.color} />}
+        {!soon && <ChevronRight size={18} className="shrink-0" color={pool.color} />}
       </Wrapper>
     );
   };

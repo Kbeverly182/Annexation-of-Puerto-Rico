@@ -24,7 +24,7 @@ export const money = (n) => `$${(Math.round(Number(n) * 100) / 100).toLocaleStri
 export function initialState() {
   return {
     config: {
-      entryFee: 25, joinOpen: true, lockAt: null, lockAtManual: false, lockedNow: false,
+      entryFee: 25, joinOpen: false, lockAt: null, lockAtManual: false, lockedNow: false,
       mult: { ...DEFAULT_MULT }, teams: [], // teams: [{abbr, conf, seed}] — 14 of them, loaded by the admin once the playoff field is set
       payInfo: '', payoutInfo: '', manualWins: {}, // manualWins: { wc: { add: [abbr], remove: [abbr] } }
     },

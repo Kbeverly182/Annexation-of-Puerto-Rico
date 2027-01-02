@@ -151,7 +151,7 @@ function JoinBox({ state, setMe, reload, flash, busy, setBusy }) {
     } catch (e) { flash(String(e.message || e), false); } finally { setBusy(false); }
   };
   return (
-    <Panel title={canJoin ? 'Get in the pool' : 'Log in'} sub={canJoin ? `Entry fee ${P.money(state.config.entryFee)}. Pick a PIN (4–8 digits) to protect your picks.` : 'Entries are closed. Log in to see your picks.'}>
+    <Panel title={canJoin ? 'Get in the pool' : 'Log in'} sub={canJoin ? `Entry fee ${P.money(state.config.entryFee)}. Pick a PIN (4–8 digits) to protect your picks.` : state.config.joinOpen === false && !state.locked ? 'Sign-ups aren’t open yet — check back soon!' : 'Entries are closed. Log in to see your picks.'}>
       <div className="flex gap-2 mb-2">
         {canJoin && <Btn small kind={mode === 'join' ? 'gold' : 'ghost'} onClick={() => setMode('join')}>New entry</Btn>}
         <Btn small kind={mode === 'login' ? 'gold' : 'ghost'} onClick={() => setMode('login')}>I already entered</Btn>

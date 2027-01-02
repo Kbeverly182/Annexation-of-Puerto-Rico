@@ -10,7 +10,7 @@ export const money = (n) => `$${(Math.round(Number(n) * 100) / 100).toLocaleStri
 
 export function initialState() {
   return {
-    config: { entryFee: 25, joinOpen: false, pointsPerWin: DEFAULTS.pointsPerWin, maxCombined: DEFAULTS.maxCombined, payInfo: '', payoutInfo: '', deadlines: {}, lockedNow: {} },
+    config: { entryFee: 25, joinOpen: false, pointsPerWin: DEFAULTS.pointsPerWin, maxCombined: DEFAULTS.maxCombined, payInfo: '', payoutInfo: '', deadlines: {}, opens: {}, lockedNow: {} },
     entries: [], // {id,name,email,pinHash,paid,picks:{gameId:{side,a,h}}}
   };
 }
@@ -28,6 +28,37 @@ export function roundDeadline(state, games, round) {
   if (manual) return manual;
   const ks = (games || []).filter(g => g.round === round && g.kickoff).map(g => Date.parse(g.kickoff)).filter(Number.isFinite);
   return ks.length ? new Date(Math.min(...ks)).toISOString() : null;
+}
+// Picks for a round open on the Wednesday (9 AM ET) before its first kickoff — that's also when the lines lock. The Super Bowl works the same way,
+// so its picks open the Wednesday before Super Bowl Sunday. The admin can override any round's opening time.
+const ET = 'America/New_York';
+function etOf(ms) {
+  const parts = Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone: ET, weekday: 'short', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', hourCycle: 'h23' }).formatToParts(new Date(ms)).map(p => [p.type, p.value]));
+  return { wd: parts.weekday, y: Number(parts.year), m: Number(parts.month), d: Number(parts.day), h: Number(parts.hour) };
+}
+export function wednesdayOpenBefore(kickMs) {
+  for (let back = 0; back <= 8; back++) {
+    const t = etOf(kickMs - back * 86400000);
+    if (t.wd !== 'Wed') continue;
+    for (const utcH of [13, 14]) { // 9 AM ET is 14:00 UTC in winter (EST), 13:00 UTC in summer (EDT)
+      const cand = Date.UTC(t.y, t.m - 1, t.d, utcH);
+      if (etOf(cand).h === 9 && cand < kickMs) return new Date(cand).toISOString();
+    }
+  }
+  return null;
+}
+export function roundOpensAt(state, games, round) {
+  const manual = state.config.opens?.[round];
+  if (manual) return manual;
+  const dl = roundDeadline(state, games, round);
+  return dl ? wednesdayOpenBefore(Date.parse(dl)) : null;
+}
+// 'nogames' | 'waiting' (before the Wednesday 9 AM opening) | 'open' | 'locked'
+export function roundPhase(state, games, round, now = Date.now()) {
+  if (!(games || []).some(g => g.round === round)) return 'nogames';
+  if (roundLocked(state, games, round, now)) return 'locked';
+  const o = roundOpensAt(state, games, round);
+  return o && now < Date.parse(o) ? 'waiting' : 'open';
 }
 export function roundLocked(state, games, round, now = Date.now()) {
   if (state.config.lockedNow?.[round]) return true;

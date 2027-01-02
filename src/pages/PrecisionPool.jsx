@@ -189,6 +189,9 @@ function MyPicks({ state, games, entry, me, run, onLogout }) {
     const r = await run({ action: 'saveRound', entryId: me.entryId, pin: me.pin, round, picks }, 'Saved! Your picks stay hidden until the deadline.'); if (r) { setDirty(false); load(); }
   };
   const done = gs.filter(g => complete(mine[g.id])).length;
+  const phase = P.roundPhase(state, games, round);
+  const opensAt = P.roundOpensAt(state, games, round);
+  const waiting = phase === 'waiting' || phase === 'nogames';
   return (
     <div className="space-y-3">
       <Panel tone={T.gold}>
@@ -201,7 +204,14 @@ function MyPicks({ state, games, entry, me, run, onLogout }) {
       <div className="flex gap-1 overflow-x-auto">
         {P.ROUNDS.map(([r, n]) => { const cnt = P.gamesOf(games, r).length; return <button key={r} onClick={() => { setRound(r); setDraft(mine); setDirty(false); }} style={{ whiteSpace: 'nowrap', padding: '6px 12px', borderRadius: 999, fontWeight: 800, fontSize: 12, background: round === r ? T.gold : T.panel, color: round === r ? '#10141C' : T.cream, border: `1px solid ${round === r ? T.gold : T.line}` }}>{n}{cnt ? ` (${cnt})` : ''}{state.locked[r] && cnt ? ' 🔒' : ''}</button>; })}
       </div>
-      <Panel title={`${P.ROUND_NAME[round]} picks`} sub={!gs.length ? 'The games for this round show up here once the matchups are set (right after the previous round ends).' : locked ? 'Picks are locked for this round — the first game has started.' : `Due before the first kickoff: ${fmtWhen(P.roundDeadline(state, games, round))}. ${done}/${gs.length} games saved.`}>
+      {waiting && (
+        <Panel title={`${P.ROUND_NAME[round]} picks`} tone={T.gold}>
+          <div style={{ fontSize: 17, fontWeight: 800, lineHeight: 1.35 }}>Check back Wednesday at 9 AM to make your next picks when the lines lock.</div>
+          {opensAt && <div style={{ color: T.gold, fontSize: 13, fontWeight: 800, marginTop: 6 }}>Picks open {fmtWhen(opensAt)}</div>}
+          {gs.length > 0 && <div style={{ marginTop: 10 }}>{gs.map(g => <div key={g.id} className="flex items-center justify-between" style={{ padding: '6px 0', borderTop: `1px solid ${T.line}`, fontSize: 14 }}><span className="flex items-center gap-2"><Logo abbr={g.away} size={22} /><b>{g.away}</b><span style={{ color: T.muted }}>@</span><Logo abbr={g.home} size={22} /><b>{g.home}</b></span><span style={{ color: T.muted, fontSize: 12 }}>{fmtWhen(g.kickoff)}</span></div>)}</div>}
+        </Panel>
+      )}
+      {!waiting && <Panel title={`${P.ROUND_NAME[round]} picks`} sub={!gs.length ? 'The games for this round show up here once the matchups are set (right after the previous round ends).' : locked ? 'Picks are locked for this round — the first game has started.' : `Due before the first kickoff: ${fmtWhen(P.roundDeadline(state, games, round))}. ${done}/${gs.length} games saved.`}>
         <div className="space-y-3">
           {gs.map(g => {
             const p = draft[g.id] || {}; const saved = mine[g.id]; const started = g.state !== 'pre' || locked;
@@ -240,7 +250,7 @@ function MyPicks({ state, games, entry, me, run, onLogout }) {
           {incomplete.length > 0 && <span style={{ color: T.gold, fontSize: 12 }}>Finish {incomplete.map(g => `${g.away}@${g.home}`).join(', ')}: choose a team and enter both scores.</span>}
           {dirty && !incomplete.length && <span style={{ color: T.gold, fontSize: 12 }}>Not saved yet</span>}
         </div>}
-      </Panel>
+      </Panel>}
     </div>
   );
 }
@@ -298,13 +308,13 @@ function Games({ state, games }) {
       {P.ROUNDS.map(([r, n]) => {
         const gs = P.gamesOf(games, r); const dl = P.roundDeadline(state, games, r);
         return (
-          <Panel key={r} title={n} sub={gs.length ? `Picks ${state.locked[r] ? 'locked' : 'due'} ${dl ? fmtWhen(dl) : ''}` : 'Games show up here once ESPN posts them.'}>
+          <Panel key={r} title={n} sub={gs.length ? (state.locked[r] ? `Picks locked · first kickoff ${dl ? fmtWhen(dl) : ''}` : P.roundPhase(state, games, r) === 'waiting' ? `Lines lock & picks open ${fmtWhen(P.roundOpensAt(state, games, r))} · picks due ${dl ? fmtWhen(dl) : ''}` : `Lines are locked · picks due ${dl ? fmtWhen(dl) : ''}`) : 'Games show up here once ESPN posts them.'}>
             {gs.map(g => {
               const cv = P.coverOf(g);
               return (
                 <div key={g.id} className="flex items-center justify-between gap-2 flex-wrap" style={{ padding: '6px 0', borderTop: `1px solid ${T.line}`, fontSize: 14 }}>
                   <span className="flex items-center gap-2"><Logo abbr={g.away} size={22} /><b>{g.away}</b>{g.state !== 'pre' && <span>{g.awayScore}</span>}<span style={{ color: T.muted }}>@</span><Logo abbr={g.home} size={22} /><b>{g.home}</b>{g.state !== 'pre' && <span>{g.homeScore}</span>}</span>
-                  <span style={{ fontSize: 12, color: T.muted, textAlign: 'right' }}>{g.spread == null ? 'line not posted' : `${g.home} ${P.fmtSpread(g, 'home')}`}{cv && <b style={{ color: T.green }}> · {cv === 'push' ? 'push' : `${g[cv]} covered`}</b>}<br />{g.state === 'post' ? 'Final' : g.state === 'in' ? <span style={{ color: T.red, fontWeight: 800 }}>LIVE · Q{g.period} {g.clock}</span> : fmtWhen(g.kickoff)}</span>
+                  <span style={{ fontSize: 12, color: T.muted, textAlign: 'right' }}>{g.spread == null ? 'line not posted' : `${g.home} ${P.fmtSpread(g, 'home')}${!g.lineLocked && !g.spreadManual && g.state === 'pre' ? ' (may move)' : ''}`}{cv && <b style={{ color: T.green }}> · {cv === 'push' ? 'push' : `${g[cv]} covered`}</b>}<br />{g.state === 'post' ? 'Final' : g.state === 'in' ? <span style={{ color: T.red, fontWeight: 800 }}>LIVE · Q{g.period} {g.clock}</span> : fmtWhen(g.kickoff)}</span>
                 </div>
               );
             })}
@@ -322,8 +332,8 @@ function Rules({ state }) {
       <Item h="What you do">Every week of the playoffs, pick a winner for <b>every game against the spread</b> and guess that game’s <b>final score</b>. There are four rounds: Wild Card, Divisional, Conference Championships and the Super Bowl.</Item>
       <Item h="Against the spread">Each game has a point spread, like BUF −2.5 / NE +2.5. The favorite has to win by MORE than the spread to “cover”; the underdog covers by winning outright or losing by less than the spread. Pick whichever team you think covers. If a game lands exactly on the spread (a push), everyone who picked that game gets the win points.</Item>
       <Item h="Scoring">Correct pick against the spread: <b>{c.pointsPerWin} points</b>. Final-score guess: up to <b>{c.maxCombined} points</b> for how close your <i>combined</i> score (your team A guess + team B guess) is to the real combined score — you lose one point for every point you’re off, down to zero. Points are awarded when the game is final.</Item>
-      <Item h="Deadlines & hidden picks">Each round’s picks are due <b>before the first game of that round kicks off</b>. You can change them as often as you like until then. Nobody’s picks are visible until the deadline passes. Picks for later rounds open once those matchups are set.</Item>
-      <Item h="The lines">Lines come from ESPN and can move during the week — the line at the round’s deadline is the one used, and it’s frozen after that. The commissioner can correct a line if needed.</Item>
+      <Item h="When picks open & are due">Picks for each round open <b>Wednesday at 9 AM ET</b>, when the lines lock. From the end of one round’s last game until then, the site will ask you to check back Wednesday at 9 AM. The Super Bowl works the same way — its picks open the Wednesday before Super Bowl Sunday. Picks are then due <b>before the first game of that round kicks off</b>; change them as often as you like until then. Nobody’s picks are visible until that deadline passes.</Item>
+      <Item h="The lines">Lines come from ESPN. They lock at <b>Wednesday 9 AM ET</b> and never change after that, so everyone picks against the same number. The commissioner can correct a line if needed.</Item>
       <Item h="Tiebreaker">Tied after the Super Bowl? The closest combined-score guess in the Super Bowl wins, then total score-guess points.</Item>
       <Item h="Entry & payouts">Entry fee: <b>{P.money(c.entryFee)}</b>. {c.payoutInfo ? <span style={{ whiteSpace: 'pre-wrap' }}>{c.payoutInfo}</span> : 'Payout details will be posted by the commissioner.'}</Item>
     </Panel>
@@ -333,6 +343,7 @@ function Rules({ state }) {
 function Admin({ state, games, admin, busy }) {
   const c = state.config; const [fee, setFee] = useState(String(c.entryFee)); const [ppw, setPpw] = useState(String(c.pointsPerWin)); const [mc, setMc] = useState(String(c.maxCombined));
   const [payInfo, setPayInfo] = useState(c.payInfo || ''); const [payoutInfo, setPayoutInfo] = useState(c.payoutInfo || '');
+  const [op, setOp] = useState(() => Object.fromEntries(P.ROUNDS.map(([r]) => [r, c.opens?.[r] ? toLocalInput(c.opens[r]) : ''])));
   const [dl, setDl] = useState(() => Object.fromEntries(P.ROUNDS.map(([r]) => [r, c.deadlines?.[r] ? toLocalInput(c.deadlines[r]) : ''])));
   const [entries, setEntries] = useState(null); const [newName, setNewName] = useState(''); const [backups, setBackups] = useState(null); const [spreads, setSpreads] = useState({});
   const loadEntries = async () => { const r = await admin('adminEntries'); if (r) setEntries(r.entries); };
@@ -349,6 +360,15 @@ function Admin({ state, games, admin, busy }) {
             {g.spreadManual && <Btn small kind="ghost" disabled={busy} onClick={() => admin('adminSetSpread', { gameId: g.id, spread: null }, 'Back to ESPN’s line.')}>Use ESPN</Btn>}
           </div>
         ))}
+      </Panel>
+      <Panel title="When picks open (lines lock)" sub="Left blank, each round opens on the Wednesday at 9 AM ET before its first kickoff. Set a time only to change that.">
+        {P.ROUNDS.map(([r, n]) => (
+          <div key={r} className="flex items-center gap-2 flex-wrap" style={{ padding: '6px 0', borderTop: `1px solid ${T.line}` }}>
+            <span style={{ width: 170, fontSize: 13 }}>{n} <span style={{ color: T.muted }}>{P.roundOpensAt(state, games, r) ? `opens ${fmtWhen(P.roundOpensAt(state, games, r))}` : 'no games yet'}</span></span>
+            <input type="datetime-local" value={op[r]} onChange={e => setOp(d => ({ ...d, [r]: e.target.value }))} style={{ ...inputStyle, width: 210 }} />
+          </div>
+        ))}
+        <div className="mt-2"><Btn small disabled={busy} onClick={() => admin('adminConfig', { patch: { opens: Object.fromEntries(P.ROUNDS.map(([r]) => [r, op[r] ? new Date(op[r]).toISOString() : ''])) } }, 'Opening times saved.')}>Save opening times</Btn></div>
       </Panel>
       <Panel title="Round deadlines" sub="Left blank, each round locks at its first kickoff (from ESPN). Set a time only to override that.">
         {P.ROUNDS.map(([r, n]) => (

@@ -30,7 +30,7 @@ async function withLock(fn) {
 async function loadState() {
   const s = (await kv.get(K.state)) || C.initialState();
   const base = C.initialState();
-  s.config = { ...base.config, ...(s.config || {}), deadlines: (s.config || {}).deadlines || {}, lockedNow: (s.config || {}).lockedNow || {} };
+  s.config = { ...base.config, ...(s.config || {}), deadlines: (s.config || {}).deadlines || {}, opens: (s.config || {}).opens || {}, lockedNow: (s.config || {}).lockedNow || {} };
   s.entries = s.entries || [];
   return s;
 }
@@ -94,7 +94,7 @@ async function getBoard() {
   if (!r.ok) throw new Error(`ESPN ${r.status}`);
   return r.json();
 }
-// Merges fresh ESPN data into what we stored. A line keeps updating until its round's deadline; after that it is frozen (ESPN drops odds once a game starts).
+// Merges fresh ESPN data into what we stored. A line keeps updating until the round's lines lock (Wednesday 9 AM ET); after that it is frozen.
 export function mergeGames(state, stored, fresh, now = Date.now()) {
   const byId = new Map((stored || []).map(g => [g.id, g]));
   const olds = new Map(byId);
@@ -102,12 +102,14 @@ export function mergeGames(state, stored, fresh, now = Date.now()) {
   const list = [...byId.values()]; // kickoffs/scores are now the fresh ones, so each round's deadline is computed from current data
   for (const f of fresh) {
     const old = olds.get(f.id) || {}; const next = byId.get(f.id); const round = f.round;
-    const dl = C.roundDeadline(state, list, round);
-    const frozen = state.config.lockedNow?.[round] || (dl != null && now >= Date.parse(dl));
+    const opens = C.roundOpensAt(state, list, round);
+    const past = !!state.config.lockedNow?.[round] || C.roundLocked(state, list, round, now) || (opens != null && now >= Date.parse(opens));
     if (old.spreadManual) next.spread = old.spread;
-    else if (frozen && old.spread != null) next.spread = old.spread;
+    else if (old.lineLocked) next.spread = old.spread; // the line locked at Wednesday 9 AM and never moves again
     else if (f.spread == null && old.spread != null) next.spread = old.spread;
     next.spreadManual = !!old.spreadManual;
+    // Wednesday 9 AM: take ESPN's line as of the first sync after 9 AM and lock it in.
+    next.lineLocked = !!old.lineLocked || !!old.spreadManual || (past && next.spread != null);
   }
   return list.sort((a, b) => Date.parse(a.kickoff) - Date.parse(b.kickoff));
 }
@@ -151,16 +153,20 @@ const actions = {
   },
   async myPicks({ state, body }) { const e = authEntry(state, body); return { data: { ok: true, picks: e.picks || {} } }; },
   // Saves one round's picks: { round, picks: { gameId: { side:'home'|'away', a, h } } }. Only while that round is open.
-  async saveRound({ state, body, games }) {
+  async saveRound({ state, body, games: gamesIn }) {
+    let games = gamesIn;
     const e = authEntry(state, body);
     const round = body.round; if (!C.ROUND_NAME[round]) bad('Unknown round.');
     if (C.roundLocked(state, games, round)) bad(`${C.ROUND_NAME[round]} picks are locked — the first game of the round has started.`, 403);
+    const opens = C.roundOpensAt(state, games, round);
+    if (opens && Date.now() < Date.parse(opens)) bad(`Check back Wednesday at 9 AM to make your ${C.ROUND_NAME[round]} picks — that’s when the lines lock.`, 403);
+    if (C.gamesOf(games, round).some(g => !g.lineLocked && !g.spreadManual)) games = await syncGames(state, true); // pick up the 9 AM line right now
     const roundGames = C.gamesOf(games, round);
     const next = { ...(e.picks || {}) };
     for (const [gid, p] of Object.entries(body.picks || {})) {
       const g = roundGames.find(x => x.id === gid); if (!g) bad('That game isn’t in this round.');
       if (g.state !== 'pre') bad(`${g.away} @ ${g.home} has already started.`, 403);
-      if (g.spread == null) bad(`The spread for ${g.away} @ ${g.home} isn’t posted yet.`);
+      if (g.spread == null || (!g.lineLocked && !g.spreadManual)) bad(`The spread for ${g.away} @ ${g.home} isn’t locked in yet — try again in a minute.`);
       if (p.side !== 'home' && p.side !== 'away') bad(`Pick a winner for ${g.away} @ ${g.home}.`);
       const a = int(p.a), h = int(p.h);
       if (!Number.isInteger(a) || !Number.isInteger(h) || a < 0 || h < 0 || a > 99 || h > 99) bad(`Enter a final score guess for ${g.away} @ ${g.home} (whole numbers, 0–99).`);
@@ -178,6 +184,10 @@ const actions = {
     if ('payInfo' in p) c.payInfo = String(p.payInfo || '').slice(0, 400);
     if ('payoutInfo' in p) c.payoutInfo = String(p.payoutInfo || '').slice(0, 800);
     if ('joinOpen' in p) c.joinOpen = !!p.joinOpen;
+    if (p.opens) for (const [r, v] of Object.entries(p.opens)) {
+      if (!C.ROUND_NAME[r]) continue;
+      if (!v) delete c.opens[r]; else { const t = Date.parse(v); if (!Number.isFinite(t)) bad('That opening time isn’t a valid date.'); c.opens[r] = new Date(t).toISOString(); }
+    }
     if (p.deadlines) for (const [r, v] of Object.entries(p.deadlines)) {
       if (!C.ROUND_NAME[r]) continue;
       if (!v) delete c.deadlines[r]; else { const t = Date.parse(v); if (!Number.isFinite(t)) bad('That deadline isn’t a valid date.'); c.deadlines[r] = new Date(t).toISOString(); }
@@ -190,8 +200,8 @@ const actions = {
     await requireAdmin(body);
     const cur = (await kv.get(K.games)) || { at: 0, list: [] };
     const g = (cur.list || []).find(x => x.id === body.gameId); if (!g) bad('Unknown game — sync with ESPN first.');
-    if (body.spread === null || body.spread === '' || body.spread == null) { g.spreadManual = false; }
-    else { const v = Number(body.spread); if (!Number.isFinite(v) || Math.abs(v) > 60 || (v * 2) % 1 !== 0) bad('Spread must be a number like -3.5 (half points are fine).'); g.spread = v; g.spreadManual = true; }
+    if (body.spread === null || body.spread === '' || body.spread == null) { g.spreadManual = false; g.lineLocked = false; }
+    else { const v = Number(body.spread); if (!Number.isFinite(v) || Math.abs(v) > 60 || (v * 2) % 1 !== 0) bad('Spread must be a number like -3.5 (half points are fine).'); g.spread = v; g.spreadManual = true; g.lineLocked = true; }
     await kv.set(K.games, cur);
     return { data: { ok: true }, bump: true };
   },

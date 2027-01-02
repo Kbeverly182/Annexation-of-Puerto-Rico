@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import * as P from '../lib/powerCore';
 import { useAdminMode } from '../lib/admin';
+import Bodybuilder from './PowerArt';
 
 // Power Rankings — NFL playoffs pool at /#/power-rankings. Rank the 14 playoff teams 14 (strongest) to 1 (weakest); a team's points x the round multiplier
 // are earned every time it wins. Picks lock when the first playoff game starts. Hidden from the landing page until the admin presses "Show on main page".
@@ -121,14 +122,15 @@ function Shell({ children, right }) {
     <div style={{ background: T.bg, color: T.cream, minHeight: '100vh', fontFamily: 'system-ui, -apple-system, sans-serif' }}>
       <div style={{ position: 'relative', overflow: 'hidden', background: 'linear-gradient(180deg, #16223A 0%, #0D1117 100%)', borderBottom: `4px solid ${T.gold}` }}>
         <div style={{ position: 'absolute', inset: 0, opacity: 0.08, backgroundImage: 'repeating-linear-gradient(90deg, #fff 0 2px, transparent 2px 60px)' }} />
-        <div className="max-w-3xl mx-auto px-4 py-6 flex items-start justify-between gap-3" style={{ position: 'relative' }}>
-          <div>
+        <div className="max-w-3xl mx-auto px-4 py-6 flex items-center justify-between gap-3" style={{ position: 'relative' }}>
+          <div style={{ minWidth: 0 }}>
             <a href="#/" style={{ display: 'inline-flex', alignItems: 'center', gap: 6, color: T.cream, fontSize: 12.5, fontWeight: 800, textDecoration: 'none', background: 'rgba(0,0,0,.35)', border: `1px solid ${T.line}`, borderRadius: 8, padding: '5px 10px', marginBottom: 8 }}>← All Pools</a>
             <div style={{ color: T.muted, fontSize: 12, letterSpacing: 2, textTransform: 'uppercase' }}>🏈 NFL Playoffs · 14 teams · rank them 14 → 1</div>
             <h1 style={{ fontFamily: FONT, fontSize: 'clamp(28px, 8vw, 50px)', letterSpacing: 1, color: T.gold, lineHeight: 1.05, textTransform: 'uppercase', marginTop: 4 }}>Power<br /><span style={{ color: T.cream }}>Rankings</span></h1>
             <div style={{ color: T.gold, marginTop: 8, fontSize: 13, fontWeight: 800 }}>🥩 A Grade A Beef Pools special · set it once, ride it all playoffs</div>
           </div>
-          <div className="flex flex-col items-end gap-2">{right}</div>
+          <div style={{ width: 'clamp(110px, 30vw, 190px)', flexShrink: 0 }}><Bodybuilder width="100%" /></div>
+          <div style={{ position: 'absolute', top: 8, right: 12 }}>{right}</div>
         </div>
       </div>
       <div className="max-w-3xl mx-auto px-4 py-4" style={{ paddingBottom: 90 }}>{children}</div>
@@ -223,7 +225,7 @@ function MyPicks({ state, entry, me, teams, locked, run, onLogout }) {
           })}
         </div>
       </Panel>
-      <Panel title="Tiebreaker" sub="Total combined points scored by both teams in the Super Bowl. Closest guess breaks a tie.">
+      <Panel title="Tiebreaker (required)" sub="Guess the TOTAL combined points scored by both teams in the Super Bowl. You must enter one to save. Closest guess breaks a tie." tone={tbOk ? undefined : T.gold}>
         <input value={tb} onChange={e => { setTb(e.target.value.replace(/\D/g, '').slice(0, 3)); setDirty(true); }} inputMode="numeric" placeholder="e.g. 45" disabled={locked} style={{ ...inputStyle, width: 120 }} />
         <div className="mt-3 flex items-center gap-3 flex-wrap">
           <Btn disabled={locked || !tbOk || !dirty} onClick={save}>{entry.submitted && !dirty ? 'Saved ✓' : 'Save my rankings'}</Btn>
@@ -237,50 +239,144 @@ function MyPicks({ state, entry, me, teams, locked, run, onLogout }) {
 }
 const arrow = (off) => ({ width: 32, height: 32, borderRadius: 8, background: off ? 'transparent' : T.panel, border: `1px solid ${T.line}`, color: off ? T.line : T.cream, fontWeight: 900, fontSize: 13 });
 
+const TH = { padding: '8px 8px', color: T.muted, fontSize: 11, letterSpacing: 0.6, textTransform: 'uppercase', fontWeight: 800, textAlign: 'center', borderBottom: `1px solid ${T.line}`, whiteSpace: 'nowrap' };
+const TD = { color: T.cream, padding: '8px 8px', borderBottom: `1px solid ${T.line}`, textAlign: 'center', fontSize: 14 };
+const splitName = (abbr) => { const n = P.teamName(abbr).split(' '); return [n.slice(0, -1).join(' '), n[n.length - 1]]; };
+
 function Standings({ state, games, me, potBase }) {
-  const { rows, actual } = useMemo(() => P.standings(state, games), [state, games]);
-  const [open, setOpen] = useState(null);
+  const S = useMemo(() => P.standings(state, games), [state, games]);
+  const { rows, wins, actual } = S;
   const locked = state.locked; const mult = { ...P.DEFAULT_MULT, ...state.config.mult };
-  const out = P.eliminated(games);
+  const out = P.eliminated(games); const champ = wins.sb;
+  const [view, setView] = useState('board'); const [sel, setSel] = useState(null);
   const anyDone = (games || []).some(g => g.state === 'post');
   if (!state.entries.length) return <Panel title="Standings"><div style={{ color: T.muted }}>No entries yet — be the first! Tap “My Picks”.</div></Panel>;
+  if (!locked) return (
+    <div className="space-y-3">
+      <Panel title="Standings" sub="Rankings stay secret until the first playoff game starts. Here’s who’s in so far." right={<span style={{ color: T.muted, fontSize: 12 }}>{state.entries.length} in · pot {P.money(potBase)}</span>}>
+        <div className="space-y-1">{state.entries.map(e => <div key={e.id} className="flex items-center justify-between" style={{ padding: '6px 0', borderTop: `1px solid ${T.line}` }}><span style={{ fontWeight: me?.entryId === e.id ? 800 : 500, color: me?.entryId === e.id ? T.gold : T.cream }}>{e.name}</span><span style={{ fontSize: 12, color: e.submitted ? T.green : T.muted }}>{e.submitted ? '✅ picks in' : 'no picks yet'}</span></div>)}</div>
+      </Panel>
+      {state.config.payoutInfo && <Panel title="Payouts"><div style={{ fontSize: 14, whiteSpace: 'pre-wrap' }}>{state.config.payoutInfo}</div></Panel>}
+    </div>
+  );
+
+  const selRow = rows.find(r => r.entry.id === sel) || rows.find(r => r.entry.id === me?.entryId) || rows[0];
+  const goDetail = (id) => { setSel(id); setView('detail'); window.scrollTo?.({ top: 0, behavior: 'smooth' }); };
+  const SUB = [['board', 'Leaderboard'], ['all', 'All Members’ Picks'], ['detail', 'Individual Member Detail'], ['summary', 'Pool Pick Summary']];
+  const tableWrap = { overflowX: 'auto', border: `1px solid ${T.line}`, borderRadius: 10, background: T.panel };
+  const teamCell = (abbr) => champ.has(abbr) ? 'rgba(242,185,59,.25)' : out.has(abbr) ? 'rgba(229,72,77,.3)' : 'transparent';
+  const roundPts = (ranking, abbr, i) => { const rp = P.ptsForRank(i, ranking.length || 14); const o = {}; let t = 0; for (const [k] of P.ROUNDS) { o[k] = wins[k]?.has(abbr) ? rp * (mult[k] || 0) : 0; t += o[k]; } return { rp, o, t }; };
+
   return (
     <div className="space-y-3">
-      <Panel title="Standings" sub={locked ? 'Tap a name to see their full power rankings.' : 'Rankings stay secret until the first playoff game starts. Here’s who’s in so far.'} right={<span style={{ color: T.muted, fontSize: 12 }}>{state.entries.length} in · pot {P.money(potBase)}</span>}>
-        {!locked && <div className="space-y-1">{state.entries.map(e => <div key={e.id} className="flex items-center justify-between" style={{ padding: '6px 0', borderTop: `1px solid ${T.line}` }}><span style={{ fontWeight: me?.entryId === e.id ? 800 : 500, color: me?.entryId === e.id ? T.gold : T.cream }}>{e.name}</span><span style={{ fontSize: 12, color: e.submitted ? T.green : T.muted }}>{e.submitted ? '✅ picks in' : 'no picks yet'}</span></div>)}</div>}
-        {locked && (
-          <div>
-            <div className="flex items-center" style={{ color: T.muted, fontSize: 11, textTransform: 'uppercase', letterSpacing: 1, padding: '0 0 4px' }}><span style={{ width: 34 }}>#</span><span style={{ flex: 1 }}>Name</span><span style={{ width: 64, textAlign: 'right' }}>Points</span></div>
-            {rows.map(r => {
-              const mine = me?.entryId === r.entry.id; const isOpen = open === r.entry.id;
-              return (
-                <div key={r.entry.id} style={{ borderTop: `1px solid ${T.line}` }}>
-                  <button onClick={() => setOpen(isOpen ? null : r.entry.id)} className="flex items-center w-full" style={{ padding: '8px 0', textAlign: 'left', background: mine ? 'rgba(242,185,59,.08)' : 'transparent' }}>
-                    <span style={{ width: 34, fontFamily: FONT, color: r.rank === 1 ? T.gold : T.muted }}>{r.rank}</span>
-                    <span style={{ flex: 1, fontWeight: mine ? 800 : 600, color: mine ? T.gold : T.cream }}>{r.entry.name}{r.tbDiff != null && rows.filter(x => x.total === r.total).length > 1 ? <span style={{ color: T.muted, fontSize: 11 }}> · tiebreak {r.tiebreaker}</span> : null}</span>
-                    <span style={{ width: 64, textAlign: 'right', fontWeight: 900, color: T.gold, fontSize: 17 }}>{r.total}</span>
-                  </button>
-                  {isOpen && (
-                    <div style={{ padding: '4px 0 10px' }}>
-                      <div className="flex gap-2 flex-wrap" style={{ fontSize: 12, color: T.muted, marginBottom: 6 }}>{P.ROUNDS.map(([k, n]) => <span key={k}>{n}: <b style={{ color: T.cream }}>{r.byRound[k]}</b></span>)}<span>Tiebreaker: <b style={{ color: T.cream }}>{r.tiebreaker ?? '—'}</b></span></div>
-                      <div className="grid gap-1" style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(150px, 1fr))' }}>
-                        {(r.entry.ranking || []).map((abbr, i) => {
-                          const won = r.byTeam.find(t => t.abbr === abbr); const dead = out.has(abbr);
-                          return <div key={abbr} style={{ display: 'flex', alignItems: 'center', gap: 6, background: won ? 'rgba(63,203,126,.12)' : T.panel2, border: `1px solid ${won ? T.green : T.line}`, borderRadius: 8, padding: '4px 6px', opacity: dead && !won ? 0.5 : 1 }}>
-                            <span style={{ fontFamily: FONT, fontSize: 11, color: T.muted, width: 22 }}>{P.ptsForRank(i, (r.entry.ranking || []).length)}</span><Logo abbr={abbr} size={20} /><span style={{ fontSize: 12, fontWeight: 700, flex: 1 }}>{abbr}</span>{won && <span style={{ fontSize: 11, color: T.green, fontWeight: 800 }}>+{won.pts}</span>}{dead && <span style={{ fontSize: 10, color: T.red }}>out</span>}
-                          </div>;
-                        })}
-                      </div>
-                    </div>
-                  )}
-                </div>
-              );
-            })}
-            {!anyDone && <div style={{ color: T.muted, fontSize: 12, marginTop: 8 }}>No playoff games are final yet — everyone’s at 0.</div>}
-            {actual != null && <div style={{ color: T.muted, fontSize: 12, marginTop: 8 }}>Super Bowl combined score: <b style={{ color: T.cream }}>{actual}</b> (tiebreaker).</div>}
+      <div className="flex gap-1 flex-wrap">
+        {SUB.map(([k, label]) => <button key={k} onClick={() => setView(k)} style={{ padding: '7px 12px', borderRadius: 8, fontWeight: 800, fontSize: 13, background: view === k ? T.cream : 'transparent', color: view === k ? '#10141C' : T.blue, border: view === k ? 'none' : `1px solid ${T.line}` }}>{label}</button>)}
+      </div>
+
+      {view === 'board' && (
+        <Panel title="Leaderboard" sub="Tap a name to see all of their picks and the points they earned." right={<span style={{ color: T.muted, fontSize: 12 }}>{state.entries.length} in · pot {P.money(potBase)}</span>}>
+          <div style={tableWrap}>
+            <table style={{ width: '100%', borderCollapse: 'collapse', minWidth: 620 }}>
+              <thead>
+                <tr><th style={TH} rowSpan={2}>Place</th><th style={{ ...TH, textAlign: 'left' }} rowSpan={2}>Entry</th><th style={TH} rowSpan={2}>Current<br />Points</th><th style={{ ...TH, borderBottom: 'none' }} colSpan={4}>Points by Playoff Round</th><th style={TH} rowSpan={2}>Tiebreaker:<br />SB Combined<br />Score</th></tr>
+                <tr>{[['wc', 'Wild Card'], ['div', 'Divisional'], ['cc', 'Conference'], ['sb', 'Super Bowl']].map(([k, n]) => <th key={k} style={{ ...TH, fontSize: 10 }}>{n}</th>)}</tr>
+              </thead>
+              <tbody>
+                {rows.map(r => { const mine = me?.entryId === r.entry.id; return (
+                  <tr key={r.entry.id} style={{ background: mine ? 'rgba(242,185,59,.08)' : 'transparent' }}>
+                    <td style={{ ...TD, fontFamily: FONT, color: r.rank === 1 ? T.gold : T.muted }}>{r.rank}</td>
+                    <td style={{ ...TD, textAlign: 'left' }}><button onClick={() => goDetail(r.entry.id)} style={{ color: mine ? T.gold : T.blue, fontWeight: 700, textAlign: 'left' }}>{r.entry.name}</button></td>
+                    <td style={{ ...TD, fontWeight: 900, color: T.gold, fontSize: 16 }}>{r.total}</td>
+                    {['wc', 'div', 'cc', 'sb'].map(k => <td key={k} style={TD}>{r.byRound[k]}</td>)}
+                    <td style={TD}>{r.tiebreaker ?? '—'}</td>
+                  </tr>
+                ); })}
+              </tbody>
+            </table>
           </div>
-        )}
-      </Panel>
+          {!anyDone && <div style={{ color: T.muted, fontSize: 12, marginTop: 8 }}>No playoff games are final yet — everyone’s at 0.</div>}
+          {actual != null && <div style={{ color: T.muted, fontSize: 12, marginTop: 8 }}>Super Bowl combined score: <b style={{ color: T.cream }}>{actual}</b> — the closest tiebreaker guess wins a tie.</div>}
+        </Panel>
+      )}
+
+      {view === 'all' && (
+        <Panel title="Pool Members’ Picks" sub="Each member’s power ranking, 14 (strongest) to 1 (weakest). Red = team is out. Gold = Super Bowl winner. Swipe sideways to see all 14 spots.">
+          <div style={tableWrap}>
+            <table style={{ borderCollapse: 'collapse', minWidth: 14 * 46 + 140 }}>
+              <thead>
+                <tr><th style={{ ...TH, textAlign: 'left', position: 'sticky', left: 0, background: T.panel, zIndex: 2, minWidth: 130 }} rowSpan={2}>Team</th><th style={TH} colSpan={14}>Point Assignments</th></tr>
+                <tr>{Array.from({ length: 14 }, (_, i) => 14 - i).map(n => <th key={n} style={{ ...TH, padding: '6px 2px', minWidth: 44 }}>{n}</th>)}</tr>
+              </thead>
+              <tbody>
+                {rows.map(r => { const rk = r.entry.ranking || []; return (
+                  <tr key={r.entry.id}>
+                    <td style={{ ...TD, textAlign: 'left', position: 'sticky', left: 0, background: T.panel, zIndex: 1 }}><button onClick={() => goDetail(r.entry.id)} style={{ textAlign: 'left', color: T.cream, fontWeight: 700, fontSize: 13 }}>{r.entry.name}</button><div style={{ color: T.muted, fontSize: 11 }}>{r.total} points</div></td>
+                    {Array.from({ length: 14 }, (_, i) => { const abbr = rk[i]; return (
+                      <td key={i} style={{ ...TD, padding: '6px 2px', background: abbr ? teamCell(abbr) : 'transparent' }}>{abbr ? <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 2 }}><Logo abbr={abbr} size={26} /><span style={{ fontSize: 10, fontWeight: 800, color: T.cream }}>{abbr}</span></div> : <span style={{ color: T.muted }}>—</span>}</td>
+                    ); })}
+                  </tr>
+                ); })}
+              </tbody>
+            </table>
+          </div>
+        </Panel>
+      )}
+
+      {view === 'detail' && selRow && (() => {
+        const rk = selRow.entry.ranking || []; const lines = rk.map((abbr, i) => ({ abbr, i, ...roundPts(rk, abbr, i) }));
+        const tot = { wc: 0, div: 0, cc: 0, sb: 0, all: 0 }; lines.forEach(l => { for (const k of ['wc', 'div', 'cc', 'sb']) tot[k] += l.o[k]; tot.all += l.t; });
+        return (
+          <Panel title="Individual Member Detail">
+            <div className="flex items-center gap-2 flex-wrap" style={{ marginBottom: 10 }}>
+              <b style={{ fontSize: 14 }}>Select Entry Name:</b>
+              <select value={selRow.entry.id} onChange={e => setSel(e.target.value)} style={{ ...inputStyle, width: 'auto', minWidth: 200, background: '#FFF9A8', color: '#10141C', fontWeight: 700 }}>
+                {rows.map(r => <option key={r.entry.id} value={r.entry.id}>{r.entry.name}</option>)}
+              </select>
+              <span style={{ color: T.muted, fontSize: 12 }}>Place {selRow.rank} · Tiebreaker (SB total): <b style={{ color: T.cream }}>{selRow.tiebreaker ?? '—'}</b></span>
+            </div>
+            <div style={tableWrap}>
+              <table style={{ width: '100%', borderCollapse: 'collapse', minWidth: 560 }}>
+                <thead><tr><th style={TH}>Points<br />Assigned</th><th style={{ ...TH, textAlign: 'left' }}>Team Selected</th><th style={TH}>Wild Card<br />×{mult.wc}</th><th style={TH}>Divisional<br />×{mult.div}</th><th style={TH}>Conf. Champ.<br />×{mult.cc}</th><th style={TH}>Super Bowl<br />×{mult.sb}</th><th style={TH}>Points<br />by Team</th></tr></thead>
+                <tbody>
+                  {lines.map(l => { const [city, nick] = splitName(l.abbr); return (
+                    <tr key={l.abbr} style={{ background: out.has(l.abbr) && !champ.has(l.abbr) ? 'rgba(229,72,77,.12)' : 'transparent' }}>
+                      <td style={{ ...TD, fontWeight: 900 }}>{l.rp}</td>
+                      <td style={{ ...TD, textAlign: 'left' }}><div className="flex items-center gap-2"><Logo abbr={l.abbr} size={30} /><div><div style={{ fontSize: 11, color: T.muted, lineHeight: 1.1 }}>{city}</div><div style={{ fontSize: 16, fontWeight: 700, lineHeight: 1.1 }}>{nick}</div></div></div></td>
+                      {['wc', 'div', 'cc', 'sb'].map(k => <td key={k} style={{ ...TD, color: l.o[k] ? T.green : T.muted, fontWeight: l.o[k] ? 800 : 400 }}>{l.o[k]}</td>)}
+                      <td style={{ ...TD, fontWeight: 900 }}>{l.t}</td>
+                    </tr>
+                  ); })}
+                  <tr><td style={{ ...TD, borderBottom: 'none' }} /><td style={{ ...TD, textAlign: 'right', fontWeight: 900, color: T.gold, borderBottom: 'none' }}>TOTAL</td>{['wc', 'div', 'cc', 'sb'].map(k => <td key={k} style={{ ...TD, fontWeight: 900, borderBottom: 'none' }}>{tot[k]}</td>)}<td style={{ ...TD, fontWeight: 900, color: T.gold, fontSize: 17, borderBottom: 'none' }}>{tot.all}</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </Panel>
+        );
+      })()}
+
+      {view === 'summary' && (() => {
+        const teamsIn = P.teamsList(state); const n = rows.length || 1;
+        const stat = teamsIn.map(t => { let sum = 0, cnt = 0, ones = 0, top3 = 0, last = 0; rows.forEach(r => { const rk = r.entry.ranking || []; const i = rk.indexOf(t.abbr); if (i < 0) return; const p = P.ptsForRank(i, rk.length || 14); sum += p; cnt++; if (p === 14) ones++; if (p >= 12) top3++; if (p === 1) last++; }); return { ...t, avg: cnt ? sum / cnt : 0, ones, top3, last, status: champ.has(t.abbr) ? 'Champion' : out.has(t.abbr) ? 'Out' : 'Alive' }; }).sort((a, b) => b.avg - a.avg);
+        return (
+          <Panel title="Pool Pick Summary" sub="How the whole pool ranked each team.">
+            <div style={tableWrap}>
+              <table style={{ width: '100%', borderCollapse: 'collapse', minWidth: 520 }}>
+                <thead><tr><th style={{ ...TH, textAlign: 'left' }}>Team</th><th style={TH}>Avg<br />Points</th><th style={TH}>Picked<br />#1 (14)</th><th style={TH}>In Top 3<br />(12–14)</th><th style={TH}>Picked<br />Last (1)</th><th style={TH}>Status</th></tr></thead>
+                <tbody>
+                  {stat.map(t => { const [city, nick] = splitName(t.abbr); return (
+                    <tr key={t.abbr} style={{ background: t.status === 'Out' ? 'rgba(229,72,77,.12)' : t.status === 'Champion' ? 'rgba(242,185,59,.15)' : 'transparent' }}>
+                      <td style={{ ...TD, textAlign: 'left' }}><div className="flex items-center gap-2"><Logo abbr={t.abbr} size={28} /><div><div style={{ fontSize: 11, color: T.muted, lineHeight: 1.1 }}>{city}</div><div style={{ fontSize: 15, fontWeight: 700, lineHeight: 1.1 }}>{nick}</div></div></div></td>
+                      <td style={{ ...TD, fontWeight: 900 }}>{t.avg.toFixed(1)}</td><td style={TD}>{t.ones}</td><td style={TD}>{t.top3}</td><td style={TD}>{t.last}</td>
+                      <td style={{ ...TD, fontWeight: 800, color: t.status === 'Out' ? T.red : t.status === 'Champion' ? T.gold : T.green }}>{t.status}</td>
+                    </tr>
+                  ); })}
+                </tbody>
+              </table>
+            </div>
+          </Panel>
+        );
+      })()}
+
       {state.config.payoutInfo && <Panel title="Payouts"><div style={{ fontSize: 14, whiteSpace: 'pre-wrap' }}>{state.config.payoutInfo}</div></Panel>}
     </div>
   );

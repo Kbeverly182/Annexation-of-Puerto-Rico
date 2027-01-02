@@ -11,6 +11,8 @@ import JonesLanding from './pages/JonesLanding';
 import JonesLeague from './pages/JonesLeague';
 import Boxes from './pages/Boxes';
 import ChampBoxes from './pages/ChampBoxes';
+import PowerRankings from './pages/PowerRankings';
+import PrecisionPool from './pages/PrecisionPool';
 import SiteLink from './components/SiteLink';
 
 export default function App() {
@@ -33,6 +35,8 @@ export default function App() {
         {/* Boxes of Beef — Championship Week (hidden: not linked from the landing page) */}
         <Route path="/boxes-of-beef" element={<ChampBoxes />} />
         <Route path="/boxes-of-beef/beta" element={<ChampBoxes beta />} />
+        <Route path="/power-rankings" element={<PowerRankings />} />
+        <Route path="/precision-pool" element={<PrecisionPool />} />
       </Routes>
     </HashRouter>
   );

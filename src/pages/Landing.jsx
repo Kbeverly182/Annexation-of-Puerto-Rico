@@ -78,6 +78,30 @@ const POOLS = [
     feeText: '$30 per box · covers both games',
     hideUntilReleased: true,
   },
+  {
+    // Hidden like Boxes of Beef until the admin presses "Show on main page" (saved under RELEASE_KEY as { power: true }).
+    id: 'power',
+    to: '/power-rankings',
+    icon: ListOrdered,
+    title: 'Power Rankings',
+    type: 'NFL Playoffs · Rank the 14 teams',
+    desc: 'Rank all 14 playoff teams from strongest (14 pts) to weakest (1 pt). Points multiply every round. Set it once before the first kickoff.',
+    color: '#2F6FDE',
+    feeText: 'Entry fee inside',
+    hideUntilReleased: true,
+  },
+  {
+    // Hidden until the admin presses "Show on main page" (saved under RELEASE_KEY as { precision: true }).
+    id: 'precision',
+    to: '/precision-pool',
+    icon: Check,
+    title: 'Precision Pool',
+    type: 'NFL Playoffs · Against the spread + score guess',
+    desc: 'Every playoff game: pick the winner against the spread and guess the final score. New picks each round.',
+    color: '#1E9E6A',
+    feeText: 'Entry fee inside',
+    hideUntilReleased: true,
+  },
 ];
 
 export default function Landing() {
